@@ -6,6 +6,7 @@ cooperating AI agents (LangGraph), with real RAG over a Postgres+pgvector knowle
 FastAPI backend, and a plain, accessible React frontend in Ampera's colours (Montserrat, navy
 #0F1D66 + magenta #9C369A, matching the Ampera Campus Hire portal) whose live agent activity is driven only by real backend SSE events (no fake timers). It is being built for a live demo to a non-technical
 HR audience, so the UI must be instantly understandable and must never fail on stage.
+Roles: `employee`, `it_support`, `hr`, `admin` (there is no manager role since 2026-11-19).
 
 ## Hard constraints (never violate)
 - Local only: no Docker, no docker-compose, no GitHub Actions/CI files, no deployment config.
@@ -55,13 +56,41 @@ See `docs/01_ARCHITECTURE.md` for the full map. Top level: `backend/` (FastAPI +
 - Secrets: variable names only, ever. Never write an API key or password into a commit, a
   markdown file, or a code comment.
 
+## Where the project's knowledge lives (answer questions from these)
+| File | What it holds |
+|------|---------------|
+| `HANDOFF.md` | Current snapshot: what the app is, roles, demo accounts, agents, features, commands, gotchas |
+| `PROGRESS.md` | Where the work stands: top "RESUME HERE" block = latest state, open items, next step |
+| `docs/07_CHANGELOG.md` | Every change, newest first: what changed, why, which files |
+| `docs/06_DECISIONS.md` | Why things were built the way they were |
+| `docs/00`–`05`, `08`, `09` | Reference: overview, architecture, database, backend API, frontend, runbook, tests/eval, demo script |
+| `docs/phases/PHASE_*.md` | Original build phases 1-12 (all done; historical) |
+
+When the operator asks about the project ("what did we change in X?", "how does Y work?", "who
+can see Z?"), answer from these files first, then confirm against the code and `git log`. If a
+doc and the code disagree, say so, trust the code, and fix the doc.
+
+## Keeping the docs current (required, same step as the change)
+After **every** change to code, data or behaviour, before saying it's done:
+1. Add a dated entry at the top of `docs/07_CHANGELOG.md`: what changed, why, files touched,
+   how it was checked (tests / tsc / browser).
+2. Update `PROGRESS.md`'s top "RESUME HERE" block (what's done, still open, next).
+3. If it changes anything `HANDOFF.md` describes (roles, pages, agents, features, commands,
+   demo accounts, gotchas), update `HANDOFF.md` and its "Last updated" date.
+4. Update the matching reference doc: new/changed endpoint → `docs/03_BACKEND.md`; route/page →
+   `docs/04_FRONTEND.md`; migration/table → `docs/02_DATABASE.md`; command → `docs/05_RUNBOOK.md`;
+   a real design choice → `docs/06_DECISIONS.md`.
+5. Never leave a "not yet committed" claim behind: once committed, correct it.
+Doc updates go in the same commit as the change. Commits landing without doc updates has
+happened twice in this project; don't repeat it.
+
 ## Resume protocol (run this first, every session)
-1. Read `CLAUDE.md` (this file), then `HANDOFF.md`, then `PROGRESS.md`, then the `docs/phases/`
-   file for the current phase.
-2. Check the repo matches what those files claim: list key files, run the quick verification
-   commands named in `PROGRESS.md`'s "RESUME HERE" block.
-3. Report any mismatch, fix the docs to match reality, then continue from the first unfinished
-   phase. Never restart a finished phase.
+1. Read `CLAUDE.md` (this file), then `HANDOFF.md`, then `PROGRESS.md`'s "RESUME HERE" block.
+   All 12 original build phases are done; work is now operator-directed changes.
+2. Check the repo matches what those files claim: `git status`, `git log --oneline -15`, and
+   compare with the newest `docs/07_CHANGELOG.md` entries. Commits not reflected in the docs →
+   update the docs first (see "Keeping the docs current").
+3. Report any mismatch, fix the docs to match reality, then continue with what the operator asks.
 4. `.env` must be filled in by the human operator directly (DB credentials are confidential —
    never ask for them in chat, never read `.env` into a response). If `.env` is missing values,
    ask the operator to fill it in rather than guessing or hardcoding a fallback.

@@ -7,21 +7,31 @@ agent orchestration, real SSE event stream — the cinematic frontend animation 
 genuine backend events, never fake timers.
 
 ## Users and roles
-- **employee** — asks the AI Assistant questions, files/tracks requests, sees only their own data.
-- **manager** — everything an employee sees, plus Approvals and Team.
-- **hr** — everything an employee sees, plus HR Insights, Policy Knowledge Base, leave queries.
-- **admin** — everything, plus Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log.
+(Updated 2026-11-23. The original `manager` role was replaced by `it_support` on 2026-11-19, and
+the manager-only Team page was removed on 2026-11-20 — see `docs/07_CHANGELOG.md`.)
+- **employee** — asks the AI Assistant questions (answers, leave requests, password help,
+  payslips, access requests), follows their own tickets, Talk to HR for private matters. Sees
+  only their own data.
+- **it_support** — works IT / General tickets the AI couldn't solve, resets company account
+  passwords (Password Resets page), and uses the assistant and Talk to HR for their own needs.
+- **hr** — HR Dashboard (leave approvals, who's away), HR tickets, Private Cases (HR only, not
+  even admin), Company Policies.
+- **admin** — decides access requests (Approvals), Password Resets, Company Policies, Control
+  Room, Reinforcement Lab, Evaluation, Costs, Audit Log; answers IT/HR questions on tickets.
+
+The sidebar per role is `frontend/src/layouts/navItems.ts`.
 
 Role checks are enforced in the backend (`app/deps.py` dependencies on every router), not just
 hidden in the UI.
 
-## Demo accounts (seeded in Phase 2, password `Demo@1234` for all)
-| Role | Email | Lands on |
-|------|-------|----------|
-| employee | emma.employee@acme.test | AI Assistant |
-| it_support | ivan.it@acme.test | Overview (IT ticket queue; also the assistant and Talk to HR for their own needs) |
-| hr | hannah.hr@acme.test | HR Insights |
-| admin | alex.admin@acme.test | Control Room |
+## Demo accounts (password `Demo@1234` for all; restored by `poetry run reset-demo`)
+Every role lands on Overview after signing in; each role has its own Overview.
+| Role | Email |
+|------|-------|
+| employee | emma.employee@acme.test (main demo employee; also priya.sharma@ and aiden.ramirez@acme.test) |
+| it_support | ivan.it@acme.test |
+| hr | hannah.hr@acme.test |
+| admin | alex.admin@acme.test |
 
 ## Agent list (internal name → friendly name shown to the audience, model)
 | Internal | Friendly name / job | Model |
@@ -30,7 +40,7 @@ hidden in the UI.
 | Guard | **Gus**, the Privacy Guardian | rules engine, no LLM |
 | IT Support | **Iris**, the IT Specialist | Gemini Flash-Lite |
 | HR Policy | **Hana**, the HR Policy Expert | Gemini Flash-Lite |
-| Action Agent | **Atlas**, the Task Doer | Groq `openai/gpt-oss-20b` (tool calling) |
+| Action Agent | **Atlas**, the Task Doer (also step-by-step leave requests, password help, payslips: `leave_request.py`, `password_reset.py`, `payslip.py`) | Groq `openai/gpt-oss-20b` (tool calling) |
 | Ticketing | **Tess**, the Case Handler | Groq `openai/gpt-oss-20b` |
 | Feedback | **Finn**, the Quality Keeper | rules + bandit update, no LLM call |
 
@@ -47,7 +57,9 @@ numpy, pytest, tenacity, prometheus-client. Optional langfuse (off unless keys p
 
 **Frontend**: Vite + React 18 + TypeScript, react-router-dom, three, @react-three/fiber,
 @react-three/drei, @react-three/postprocessing, framer-motion, gsap (+ ScrollTrigger), zustand,
-recharts, lucide-react, @fontsource (Space Grotesk / Inter / JetBrains Mono, installed locally).
+recharts, lucide-react, react-markdown + remark-gfm, @fontsource (Montserrat is the UI font;
+OpenDyslexic for the "easy-to-read font" setting; installed locally). 3D (three / react-three)
+is now used only for the landing page's hero orbit (`src/three/HeroOrbit.tsx`).
 
 ## Constraints
 See `CLAUDE.md` for the authoritative, always-loaded list (no Docker/sudo/CI/Tailwind, secrets

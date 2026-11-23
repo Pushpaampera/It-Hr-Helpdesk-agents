@@ -1,5 +1,22 @@
 # 07 — Changelog
 
+### 2026-11-23 — Docs brought up to date; rule to keep them current
+- **Why**: `HANDOFF.md` hadn't changed since 2026-11-04 (it still described the manager role, the
+  Team page, the 3D robots, `mark.manager` and 24 tests), `PROGRESS.md` still said work from
+  2026-11-17 to 2026-11-19 was "not yet committed", and several reference docs still used the
+  old roles. The operator wants any question about the project answerable from the Markdown docs.
+- `HANDOFF.md` rewritten as a current snapshot (roles and pages, demo accounts, agents, features,
+  commands, gotchas, lessons that still apply), checked against the code at `0a9af2e`.
+- `CLAUDE.md`: a "where the knowledge lives" table, a required "Keeping the docs current" rule
+  (changelog + PROGRESS + HANDOFF + matching reference doc, same commit as the change), resume
+  protocol updated (phases are done), roles line.
+- `PROGRESS.md`: new top "RESUME HERE (2026-11-23)" block; corrects the stale "not committed".
+- Reference docs: `00` roles/accounts/fonts; `01` approvals by admin; `02` role values, demo
+  seed, list of migrations 0002-0012; `03` endpoint table re-checked against every router
+  (manager rows fixed, `/api/team` removed, 23 newer endpoints added); `04` routes table rewritten;
+  `05` test count, accounts, `reset-demo` / `refresh-kb`; `08` current 191-test inventory.
+- Docs only; no code changed. Tests not re-run (a run resets the demo data).
+
 ### 2026-11-20 — See your own payslip in the chat; help articles no longer name a missing page
 - **Problem**: "I want my payslip" was answered from the "Payroll cycle and pay dates" article,
   which said "Go to My Requests > Payslips", a page that never existed; nothing showed payslips,

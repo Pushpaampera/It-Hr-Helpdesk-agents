@@ -1,6 +1,26 @@
 # 08 — Testing and Evaluation
 
-Updated through Phase 12.
+Test inventory updated 2026-11-23. The golden-set history below is from Phase 4-12 and hasn't
+been re-run since.
+
+## Current test suite (191 tests, `pytest --collect-only`, 2026-11-23)
+| File | Tests | What it covers |
+|------|-------|----------------|
+| `test_agents_graph.py` | 19 | Full chat graph: IT/HR answers with sources, actions, approvals pause/resume, guard blocking, tickets |
+| `test_auth_api.py` | 12 | Login for every demo role, bad password / missing token, role enforcement, run ownership |
+| `test_clarify.py` | 25 | Vague questions get a clarifying question with one-click options |
+| `test_health.py` | 1 | `/api/health` |
+| `test_hr_cases.py` | 8 | Talk to HR / Private Cases, HR-only access |
+| `test_leave_request.py` | 35 | Step-by-step leave requests: dates, reasons, overlaps, confirm/cancel |
+| `test_password_reset.py` | 57 | Company account password help: codes, temporary passwords, blocking, IT resets |
+| `test_payslip.py` | 18 | Own payslip in chat, other people's blocked |
+| `test_retrieval.py` | 4 | Search ranking (exact error codes first, department filter) |
+| `test_ticket_visibility.py` | 12 | Who can see and change which tickets |
+
+**Last full result: 191 passed** (2026-11-20, `docs/07_CHANGELOG.md`). Tests run against the real
+dev database in mock mode with email off, then run `reset-demo` (`tests/conftest.py`).
+
+The sections below are the Phase 12 write-up, kept as history.
 
 ## Tests that exist
 `cd backend && poetry run pytest -q`:
@@ -18,7 +38,7 @@ Updated through Phase 12.
   enforcement on run-events access, feedback correctly updating `bandit_state.pulls`, a defined
   learning curve from `run_simulation(60)`.
 
-**Current result: 24/24 passing** (verified 2026-11-04, Phase 12's final run).
+**Phase 12 result: 24/24 passing** (2026-11-04). See the current suite above.
 
 ## How to run
 ```bash

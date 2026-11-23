@@ -1,25 +1,33 @@
 # 04 — Frontend
 
-Updated through Phase 11.
+Routes table updated 2026-11-23 against `src/routes.tsx` and `src/layouts/navItems.ts`. The
+"Structure" section below is mostly the Phase 5-11 description and is partly historical: the 3D
+robots/orbs/agent desks were removed (2026-11-18, only `src/three/HeroOrbit.tsx` remains), the
+colours are now Ampera navy + magenta (`src/design/tokens.css`), and the Team page is gone.
+`docs/07_CHANGELOG.md` has every later change.
 
-## Routes (Phase 11 state — every nav item is now implemented)
-| Path | Page | Notes |
-|------|------|-------|
-| `/` | `Landing` | The real cinematic landing page: hero (Scene + 7 AgentOrbs + DataPulse + ParticleField, bloom on), "Meet the team", "How it works", closing CTA. |
-| `/login` | `Login` | Real email/password form + demo-account quick-picker. Redirects to `/app` (or wherever `RequireAuth` remembered) on success. |
-| `/app` (wrapped in `RequireAuth`) | `DashboardLayout` | Sidebar + top bar shell. `index` redirects to `overview`. |
-| `/app/overview` | `Overview` | Staff (manager/hr/admin): KPI cards + 30-day runs chart from `/api/analytics/*`. Employee: own open tickets + conversation count. |
-| `/app/assistant` | `Assistant` | The real chat UI against the live agent graph (`POST /api/chat/stream`, SSE) — the project's centerpiece. |
-| `/app/tickets` | `Tickets` | All roles; own vs. company-wide list (`GET /api/tickets`), detail + timeline (`GET /api/tickets/{id}`), staff status/priority edits (`PATCH /api/tickets/{id}`). |
-| `/app/approvals` | `Approvals` | Manager/admin; list by status (`GET /api/approvals`), decide (`POST /api/approvals/{id}/decide` — note **POST**, not PATCH, see `docs/phases/PHASE_10.md`). |
-| `/app/team` | `Team` | Manager only; a manager's direct reports + real signal (`GET /api/team`, new this phase). |
-| `/app/hr-insights` | `HrInsights` | HR only; company-wide headcount/leave posture + pending leave decisions (`GET /api/hr/overview`, `GET`/`PATCH /api/hr/leave-requests`, new this phase). |
-| `/app/kb` | `KnowledgeBase` | HR/admin; search/compare/read the real RAG knowledge base (`GET /api/kb/{search,compare,articles/{id}}`). |
-| `/app/control-room` | `ControlRoom` | Admin; per-agent health, an always-on live feed of every user's agent activity (`GET /api/agents/live`, SSE), recent runs + Replay (`GET /api/agents/runs` new this phase, `GET /api/runs/{id}/events`). |
-| `/app/reinforcement-lab` | `ReinforcementLab` | Admin (nav-gated; backend allows manager/hr too); the LinUCB bandit's real state (`GET /api/bandit/stats`). |
-| `/app/evaluation` | `Evaluation` | Admin; trigger + inspect golden-set runs (`POST /api/eval/run`, `GET /api/eval/runs`, `GET /api/eval/runs/{id}` new this phase). |
-| `/app/costs` | `Costs` | Admin (nav-gated; backend allows manager/hr too); token/$ spend (`GET /api/costs`). |
-| `/app/audit-log` | `AuditLog` | Admin; the real `audit_log` table (`GET /api/admin/audit-log` + `.../actions`, new this phase). |
+## Routes
+Every role lands on `/app/overview` after signing in. A page a role can't use redirects to
+Overview (`RequireAuth.tsx`); the backend enforces the same rules.
+| Path | Page | Who | Notes |
+|------|------|-----|-------|
+| `/` | `Landing` | public | Navy hero with the 3D orbit (`HeroOrbit`), At a glance, About, How it works, What you can do, Meet the AI agents, "Ready to try it?" call to action. |
+| `/login` | `Login` | public | Email/password + demo-account picker. Each browser tab keeps its own session (sessionStorage). |
+| `/change-password` | `ChangePassword` | signed in | Choose a new password; forced after signing in with a temporary password. |
+| `/app/overview` | `Overview` | all | Different per role (`pages/dashboard/Overview.tsx` + `components/dashboard/RoleOverviews.tsx`): employee self-service home; IT support queue (`ItSupportOverview`); HR tiles + who's away (`HrOverview`); admin help requests + system health (`AdminHelpRequests`, `AdminHealth`). |
+| `/app/assistant` | `Assistant` | all | Chat with the agent team (`POST /api/chat/stream`, SSE), live agent panel, Markdown answers, voice input + read-aloud, role welcome + side panel. |
+| `/app/tickets` | `Tickets` | all | Role-scoped lists; take, reply, ask an admin, internal notes, resolve; temporary passwords on password tickets. |
+| `/app/password-resets` | `PasswordResets` | it_support, admin | Company account password resets (`/api/it/accounts`). |
+| `/app/hr-support` | `TalkToHr` | employee, it_support | Private channel to HR (`/api/hr-cases`). |
+| `/app/hr-cases` | `HrCases` | hr | Private Cases (HR only, not admin). |
+| `/app/approvals` | `Approvals` | admin | Access requests (`POST /api/approvals/{id}/decide`; **POST**, not PATCH). |
+| `/app/hr-insights` | `HrInsights` | hr | "HR Dashboard": leave approvals, who's away. |
+| `/app/kb` | `KnowledgeBase` | hr, admin | "Company Policies": search/compare/read the help articles. |
+| `/app/control-room` | `ControlRoom` | admin | Live feed of agent activity (`GET /api/agents/live`), recent runs + replay. |
+| `/app/reinforcement-lab` | `ReinforcementLab` | admin | The strategy learner's state (`GET /api/bandit/stats`). |
+| `/app/evaluation` | `Evaluation` | admin | Run and inspect the 70-question golden set. |
+| `/app/costs` | `Costs` | admin | Token/$ spend (`GET /api/costs`). |
+| `/app/audit-log` | `AuditLog` | admin | The `audit_log` table. |
 
 ## Structure
 - `src/main.tsx` — React root, wraps `<App>` in `<BrowserRouter>`, imports `design/global.css`.

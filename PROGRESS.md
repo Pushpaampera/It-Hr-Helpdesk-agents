@@ -1,5 +1,34 @@
 # PROGRESS.md
 
+How the docs fit together:
+- **This file**: where the work stands and what's next. Newest entry at the top; older entries
+  below are history, kept as written.
+- `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
+- `docs/07_CHANGELOG.md`: every change, what and why, newest first.
+
+## RESUME HERE (2026-11-23)
+- **Everything is committed** (`git status` clean at `0a9af2e`). The "Not yet committed" notes in
+  the 2026-11-17 to 2026-11-19 entries below are out of date: that work landed in commits
+  `eb5c89d` … `0a9af2e` (2026-11-18 to 2026-11-20).
+- **Since the last update here (2026-11-19 night)**, committed on 2026-11-20 (details in
+  `docs/07_CHANGELOG.md`):
+  - Team page and `/api/team` removed (leftover from the old manager role).
+  - Change password page (`/change-password`); each browser tab keeps its own sign-in.
+  - Password help for company accounts (emailed codes, temporary passwords, Password Resets page
+    for IT support / admin), migrations 0009-0010.
+  - Step-by-step leave requests through Atlas (migration 0012), typo forgiveness.
+  - Payslips shown in chat (`agents/payslip.py`); help articles no longer mention a missing
+    "My Requests" page; new `poetry run refresh-kb`.
+  - HR Overview redesigned; admin assistant has no test-scenario cards.
+- **Docs brought up to date (2026-11-23)**: `HANDOFF.md` rewritten as a current snapshot;
+  `CLAUDE.md` now has a "Keeping the docs current" rule; stale manager/Team/test-count references
+  fixed in `docs/00`, `01`, `02`, `03`, `04`, `05`, `08`.
+- **Tests**: 191 collected (`pytest --collect-only`). Last full run recorded in the changelog:
+  191 passed (2026-11-20). Not re-run on 2026-11-23 (a run resets the demo data).
+- **Still open** (never done, carried over from 2026-11-04):
+  - 30-real-question answer-quality test pass + written report.
+- **Next step**: none planned. Work is operator-directed; ask what's next.
+
 ## LATEST (2026-11-19, night): small readable demo data (`poetry run reset-demo` before demos)
 6 people (Emma is the main demo employee), ~27 chats, 11 tickets — see docs/07_CHANGELOG.md.
 Start the backend with `poetry run dev`. Not yet committed.

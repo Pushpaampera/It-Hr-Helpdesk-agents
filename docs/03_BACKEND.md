@@ -1,7 +1,8 @@
 # 03 — Backend
 
-Updated through the 2026-11-04 post-Phase-12 fixes (endpoint table is Phase 11; module list is
-Phase 1-4 plus the Phase 10/11 routers and two agent fixes noted inline).
+Endpoint table and router list updated 2026-11-23 against the code (roles are now
+`employee|it_support|hr|admin`; there is no manager role). The Phase 1-4 module descriptions
+below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
 
 ## Modules (Phase 1 state)
 - `app/config.py` — `Settings` (pydantic-settings), loads `.env` from the repo root. Every
@@ -36,7 +37,7 @@ Phase 1-4 plus the Phase 10/11 routers and two agent fixes noted inline).
 - `app/bandit/linucb.py` — `LinUCBArm`, `select_arm()`, `compute_reward()` (disjoint LinUCB;
   `reward = 0.6*(rating-1)/4 + 0.4*resolved`).
 - `app/seed/generators/knowledge.py` — 60 IT + 40 HR knowledge article content.
-- `app/seed/generators/users.py` — 48 seed users (roles, departments, manager links).
+- `app/seed/generators/users.py` — the original 48 random seed users (Phase 2). Today's demo people come from `demo_data.py` (`poetry run reset-demo`, 6 people).
 - `app/seed/generators/ops.py` — leave balances, payslips, tickets, approvals/access requests,
   leave requests, and 300 historical agent runs/events/feedback/bandit decisions.
 - `app/seed/generators/golden.py` — the 70-question golden set (incl. 8 privacy traps).
@@ -80,8 +81,17 @@ Phase 1-4 plus the Phase 10/11 routers and two agent fixes noted inline).
 - `app/routers/auth.py` (Phase 4) — `POST /api/auth/login`/`logout`, `GET /api/auth/me`.
 - `app/routers/{conversations,tickets,kb,analytics,agents,bandit,eval,admin,costs}.py`
   (Phase 4) — see the endpoint table below.
-- `app/routers/team.py` (Phase 10) — `GET /api/team`, a manager's direct reports plus real
-  per-person signal. Manager/admin only.
+- ~~`app/routers/team.py`~~ — **removed 2026-11-20** with the manager role (no `GET /api/team`).
+- `app/routers/hr_cases.py` — `/api/hr-cases`: Talk to HR / Private Cases. Anyone can open a
+  case and see their own (`/mine`); only HR can list and update all cases (not admin).
+- `app/routers/notifications.py` — `/api/notifications`: the bell, read/read-all, email
+  preferences.
+- `app/routers/it_accounts.py` — `/api/it/accounts`: the Password Resets page (IT support /
+  admin): list people and account states, issue a temporary password, record a personal email.
+- Agents added since Phase 3 (`app/agents/`): `clarify.py` (clarifying questions for vague
+  messages), `spelling.py` (typo fixes before routing), `leave_request.py` (step-by-step leave),
+  `password_reset.py` (company account password help), `payslip.py` (own payslip in chat),
+  `hr_confidential.py`, `general_chat.py`.
 - `app/routers/hr_insights.py` (Phase 10) — `GET /api/hr/overview`,
   `GET`/`PATCH /api/hr/leave-requests` — company-wide headcount/leave posture and the real
   pending leave requests HR has to act on. HR/admin only.
@@ -93,7 +103,7 @@ Phase 1-4 plus the Phase 10/11 routers and two agent fixes noted inline).
   the first read-back of the `audit_log` table, populated since Phase 1 by every
   `mock_apis/__init__.py::log_action` call. Admin only.
 
-## API endpoints (through Phase 4)
+## API endpoints (checked against the routers 2026-11-23)
 Every endpoint below (except `/api/health` and `/metrics`) requires a bearer JWT
 (`Authorization: Bearer <token>` from `POST /api/auth/login`). "Roles" lists who may call it
 beyond the default (any authenticated user); "Ownership" notes self-vs-staff access rules
@@ -107,37 +117,59 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | POST | `/api/auth/logout` | any | — | `{success}` |
 | GET | `/api/auth/me` | any | — | `{id, name, email, role, department, title, manager_id}` |
 | POST | `/api/chat/stream` | any | `{message, conversation_id?}` | SSE event stream (`docs/01_ARCHITECTURE.md`) |
-| GET | `/api/runs/{id}/events` | own run, or manager/hr/admin | — | `{run_id, status, events}` |
-| GET | `/api/approvals` | own (as approver), admin sees all | `?status=` | list of approvals |
+| GET | `/api/runs/{id}/events` | own run, or hr/admin, or it_support for runs linked to a ticket they can see | — | `{run_id, status, events}` |
+| GET | `/api/approvals` | own (as approver), admin sees all (admin decides access requests) | `?status=` | list of approvals |
 | POST | `/api/approvals/{id}/decide` | must be the approval's `approver_id`, or admin | `{decision, comment?}` | `{approval_id, status}` |
 | POST | `/api/feedback` | own run, or admin | `{run_id, rating, resolved, comment?}` | `{reward, updated_bandit}` |
 | POST | `/api/conversations` | any | `{title?}` | created conversation row |
 | GET | `/api/conversations` | own | — | list of own conversations |
-| GET | `/api/conversations/{id}` | own, or manager/hr/admin | — | `{conversation, messages}` |
-| GET | `/api/tickets` | own; manager/hr/admin see all | `?status=&category=` | list of tickets |
-| GET | `/api/tickets/{id}` | own, or manager/hr/admin | — | `{ticket, events}` |
-| PATCH | `/api/tickets/{id}` | manager/hr/admin | `{status?, priority?, assignee_id?, note?}` | updated `{ticket, events}` |
+| GET | `/api/conversations/{id}` | own, or hr/admin | — | `{conversation, messages}` |
+| GET | `/api/tickets` | employee: own; it_support: IT/General + assigned + own; hr: HR + assigned + own; admin: all | `?status=&category=&scope=` (`mine`/`own`/`unassigned`/`asked`/`overdue`) | list of tickets |
+| GET | `/api/tickets/{id}` | same visibility as the list | — | `{ticket, events}` |
+| PATCH | `/api/tickets/{id}` | it_support/hr for their own team's tickets (or assigned to them); admin any | `{status?, priority?, assignee_id?, note?}` | updated `{ticket, events}` |
 | GET | `/api/kb/search` | any | `?q=&dept=&strategy=&top_k=` | `{query, strategy, results}` |
 | GET | `/api/kb/compare` | any | `?q=&dept=` | `{query, strategies: {name: results}}` |
 | GET | `/api/kb/articles/{id}` | any | — | `{article, chunks}` |
-| GET | `/api/analytics/kpis` | manager/hr/admin | — | run/feedback/ticket/approval KPIs |
-| GET | `/api/analytics/timeseries` | manager/hr/admin | `?days=` | daily run/rating series |
-| GET | `/api/analytics/departments` | manager/hr/admin | — | per-route (IT/HR) breakdown |
+| GET | `/api/analytics/kpis` | hr/admin | — | run/feedback/ticket/approval KPIs |
+| GET | `/api/analytics/timeseries` | hr/admin | `?days=` | daily run/rating series |
+| GET | `/api/analytics/departments` | hr/admin | — | per-route (IT/HR) breakdown |
 | GET | `/api/agents/status` | any | — | per-agent 24h event/latency/error counts |
 | GET | `/api/agents/live` | any (anonymised unless admin) | — | always-on aggregated SSE of all `agent_events` |
-| GET | `/api/bandit/stats` | manager/hr/admin | — | arm pulls, avg reward, regret, context win rates |
+| GET | `/api/bandit/stats` | hr/admin | — | arm pulls, avg reward, regret, context win rates |
 | POST | `/api/eval/run` | admin | — | `{eval_run_id, summary}` |
 | GET | `/api/eval/runs` | admin | — | list of past `eval_runs` |
 | GET | `/api/eval/runs/{id}` | admin | — | one eval run's summary + full per-question `eval_results` breakdown |
 | POST | `/api/admin/reset-demo` | admin | — | `{success, message}` (wipes + reseeds all data) |
-| GET | `/api/costs` | manager/hr/admin | `?days=` | token/$ breakdown by day/route/model |
-| GET | `/api/team` | manager; admin (self or `?manager_id=`) | `?manager_id=` (admin only) | list of direct reports + ticket/leave/activity signal |
+| GET | `/api/costs` | hr/admin | `?days=` | token/$ breakdown by day/route/model |
 | GET | `/api/hr/overview` | hr/admin | — | headcount by dept, leave-request counts, leave-balance utilization, upcoming approved leave |
 | GET | `/api/hr/leave-requests` | hr/admin | `?status=` | list of leave requests |
 | PATCH | `/api/hr/leave-requests/{id}/decide` | hr/admin | `{decision}` | `{id, status}` — approving increments the matching `leave_balances.used_days` |
 | GET | `/api/agents/runs` | admin | `?limit=` | recent `agent_runs` across every user, with requester name |
 | GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` | real `audit_log` rows, most recent first |
 | GET | `/api/admin/audit-log/actions` | admin | — | distinct `action` values seen so far |
+| POST | `/api/auth/change-password` | any (also the limited session after a temporary password) | `{current_password, new_password}` | new full `{access_token, token_type, user}` |
+| POST | `/api/approvals/{id}/undo` | the approver or admin, within 5 s of deciding | — | approval back to pending |
+| POST | `/api/hr/leave-requests/{id}/undo` | hr/admin, within the undo window | — | leave request back to pending |
+| GET | `/api/tickets/staff` | it_support/hr/admin | — | staff people a ticket can be assigned to |
+| GET | `/api/tickets/consults` | it_support/hr/admin (admin sees all) | — | questions asked to an admin about tickets |
+| POST | `/api/tickets/{id}/claim` | the owning team, or admin | — | "Take it": assign to me + in progress |
+| POST | `/api/tickets/{id}/messages` | anyone who can see the ticket | `{body, kind}`: `reply` / `question` (waits for the employee) / `internal` (staff only); employees can only `reply` | ticket with the new message |
+| POST | `/api/tickets/{id}/consult` | it_support/hr on their team's ticket | `{target_role: "admin", question}` | asks an admin; the employee doesn't see it |
+| POST | `/api/tickets/{id}/consults/{cid}/answer` | admin | `{answer}` | answer added as an internal note |
+| POST | `/api/tickets/{id}/temporary-password` | it_support/admin, on password tickets | `{system?}` (defaults to the ticket's account) | temporary password, shown once, never stored on the ticket |
+| GET | `/api/it/accounts` | it_support/admin | search | people + each company account's state |
+| POST | `/api/it/accounts/{user_id}/temporary-password` | it_support/admin (not for themselves) | `{system, identity_confirmed, note?}` | temporary password, shown once |
+| PUT | `/api/it/accounts/{user_id}/personal-email` | it_support/admin | `{personal_email}` (null clears it) | saved |
+| GET | `/api/hr-cases/contact` | any | — | HR contact details |
+| POST | `/api/hr-cases` | any | `{category, subject, description, people_involved?, incident_date?, urgency, anonymous, preferred_contact…}` | new case `HR-NNNN` (safety always urgent) |
+| GET | `/api/hr-cases/mine` | any | — | own cases |
+| GET | `/api/hr-cases` | **hr only** (not admin) | `?status_filter=` | all cases |
+| GET | `/api/hr-cases/{id}` | the reporter, or hr | — | case + messages |
+| POST | `/api/hr-cases/{id}/messages` | the reporter, or hr | `{body}` | added message |
+| PATCH | `/api/hr-cases/{id}` | hr only | `{status?, assign_to_me?, resolution_note?}` | updated case |
+| GET | `/api/notifications` | any (own) | — | own notifications |
+| GET/PUT | `/api/notifications/preferences` | any (own) | `{email: "important"\|"all"\|"off"}` | email preference |
+| POST | `/api/notifications/read-all`, `/api/notifications/{id}/read` | any (own) | — | marked read |
 
 Phase 10 added `team`/`hr_insights` (above). Note `POST /api/approvals/{id}/decide` is a POST,
 not PATCH, despite every Phase 10 decide/update action otherwise being a PATCH — a real bug
@@ -159,7 +191,7 @@ fields in favor of the authenticated identity.
   user prompt (built in `app/agents/knowledge_agent.py::answer_from_knowledge`) is the question
   plus the top 3 retrieved chunks, separated by `---`.
 - **Atlas** (`app/agents/action.py::SYSTEM_PROMPT`): "call exactly one tool", resolve relative
-  dates, always explain that `request_access` needs manager approval. Tool schemas: `TOOLS` in
+  dates, always explain that `request_access` needs an admin's approval. Tool schemas: `TOOLS` in
   the same file.
 - **Gus** and **Tess** have no LLM prompts (rules-based / template-based respectively).
 - **Finn** has no LLM prompt (pure computation: `compute_reward` + LinUCB update).

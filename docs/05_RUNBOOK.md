@@ -36,11 +36,15 @@ poetry run simulate-feedback --n 500      # Phase 4+: synthetic bandit feedback
 poetry run eval                           # run the golden-set evaluation (also triggerable live
                                            # from the Evaluation page as admin, or
                                            # POST /api/eval/run)
+poetry run reset-demo                     # restore the small hand-written demo data set
+poetry run refresh-kb                     # after editing help articles in
+                                           # seed/generators/knowledge.py: re-chunks and
+                                           # re-embeds only the articles whose text changed
 ```
 
 ## Verifying everything is working
 ```bash
-cd backend && poetry run pytest -q        # 24/24 passing as of Phase 12
+cd backend && poetry run pytest -q        # 191 tests (all passed 2026-11-20); resets the demo data when done
 cd frontend && npx tsc -b --noEmit && npm run build
 ```
 Then log in at `http://localhost:5173` as each of the four demo accounts below and confirm each
@@ -48,12 +52,13 @@ role's nav items load. `docs/08_TESTING_AND_EVAL.md` has the current golden-set 
 known failing cases; `docs/09_DEMO_SCRIPT.md` has the full live walkthrough.
 
 ## Demo accounts (all password `Demo@1234`)
-| Role | Email | Lands on |
-|------|-------|----------|
-| employee | `emma.employee@acme.test` | AI Assistant |
-| it_support | `ivan.it@acme.test` | Overview (IT queue) |
-| hr | `hannah.hr@acme.test` | Overview |
-| admin | `alex.admin@acme.test` | Overview |
+Every role lands on Overview after signing in.
+| Role | Email |
+|------|-------|
+| employee | `emma.employee@acme.test` (also `priya.sharma@` and `aiden.ramirez@acme.test`) |
+| it_support | `ivan.it@acme.test` |
+| hr | `hannah.hr@acme.test` |
+| admin | `alex.admin@acme.test` |
 
 ## Resetting demo data
 **Before every demo:** `cd backend && poetry run reset-demo` (about a second). It puts back the

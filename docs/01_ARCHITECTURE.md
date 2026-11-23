@@ -39,7 +39,8 @@ guard -> supervisor -> (it_support | hr_policy | other_reply)
   strategy, answer with cited sources, set `unresolved=true` if the retrieved text doesn't
   support an answer.
 - **action** (Atlas) only runs if `needs_action`. Tool calls: `reset_password`,
-  `request_access` (pauses the graph via a LangGraph interrupt pending manager approval),
+  `request_access` (pauses the graph via a LangGraph interrupt pending admin approval; was
+  "manager" before the 2026-11-19 role change),
   `apply_leave`, `get_leave_balance`, `unlock_account`.
 - **ticketing** (Tess) only runs if unresolved/escalated/user asked for a human.
 - **feedback** (Finn) always runs last: emits `feedback_requested`, and on the user's rating,
@@ -91,7 +92,7 @@ captions themselves are live in every chat turn and in Control Room's live feed 
    `graph.get_state(config).next` (LangGraph returns normally from `ainvoke` either way — it
    does not raise to the caller) and sets `agent_runs.status = 'awaiting_approval'`. The SSE
    connection is deliberately left open (no closing sentinel) rather than closed.
-4. A manager decides via `POST /api/approvals/{id}/decide`. The approvals router updates the
+4. An admin decides via `POST /api/approvals/{id}/decide`. The approvals router updates the
    `approvals`/`access_requests` rows and fires `app/agents/graph.py::resume_after_approval` as
    a background task, which calls `graph.update_state(config, {"approved": ...})` then
    `graph.ainvoke(None, config)` — reusing the *same* live queue (looked up by `run_id` in

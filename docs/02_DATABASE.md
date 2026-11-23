@@ -11,11 +11,21 @@ seed` (verified against a real run — see `docs/phases/PHASE_02.md`).
 
 ## Identity and org
 ### `users`
-id (uuid pk) · name · email (unique) · password_hash · role (`employee|manager|hr|admin`) ·
-department · title · manager_id (fk users) · avatar_seed · is_active (bool) · created_at.
-Indexes: `manager_id`, `role`. Seed count: **48** — 1 admin, 3 HR, 6 managers (one per
-department), 38 employees across Engineering/Sales/Finance/Support/Operations, `Demo@1234` for
-every demo account (bcrypt-hashed).
+id (uuid pk) · name · email (unique) · password_hash · role · department · title · manager_id
+(fk users) · avatar_seed · is_active (bool) · created_at. Indexes: `manager_id`, `role`.
+**Role values are now `employee|it_support|hr|admin`** (migration `0007_it_support_role.sql`
+replaced `manager`). Later columns: `email_notifications` (`0006`), `must_change_password` and
+`temp_password_expires_at` (`0009`), `personal_email` (`0010`). Seed count today: **6**
+hand-written demo people from `seed/generators/demo_data.py` (`poetry run reset-demo`): 3
+employees, 1 IT support, 1 HR, 1 admin, password `Demo@1234` (bcrypt-hashed). The original
+48-person random seed described elsewhere in this file is historical.
+
+> **Note (2026-11-23):** this file documents the Phase 1 schema (`0001_init.sql`) in detail.
+> Migrations `0002`–`0012` added to it; read each `backend/migrations/*.sql` file and its
+> `docs/07_CHANGELOG.md` entry for those changes: `0002` confirmation status, `0003` leave undo,
+> `0004` HR cases, `0005` notifications, `0006` email preferences, `0007`/`0008` IT support role,
+> `0009` password reset, `0010` company accounts, `0011` realistic access examples, `0012` leave
+> drafts.
 
 ### `audit_log`
 id · actor_id (fk users) · action · target_type · target_id · detail (jsonb) · ip · ts ·
