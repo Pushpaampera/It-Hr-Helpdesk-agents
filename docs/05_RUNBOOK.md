@@ -44,7 +44,9 @@ poetry run refresh-kb                     # after editing help articles in
 
 ## Verifying everything is working
 ```bash
-cd backend && poetry run pytest -q        # 191 tests (all passed 2026-11-20); resets the demo data when done
+cd backend && poetry run pytest -q        # 255 tests (191 passed 2026-11-20; the 64 report tests passed 2026-11-23); resets the demo data when done
+# Read-only check of just the reports, without the demo-data reset:
+cd backend && poetry run pytest tests/test_reports.py -q --noconftest
 cd frontend && npx tsc -b --noEmit && npm run build
 ```
 Then log in at `http://localhost:5173` as each of the four demo accounts below and confirm each

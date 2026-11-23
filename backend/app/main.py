@@ -24,6 +24,7 @@ from app.routers import (
     it_accounts,
     kb,
     notifications,
+    reports,
     tickets,
 )
 
@@ -74,6 +75,7 @@ app.include_router(hr_insights.router)
 app.include_router(hr_cases.router)
 app.include_router(notifications.router)
 app.include_router(it_accounts.router)
+app.include_router(reports.router)
 
 
 @app.get("/metrics")

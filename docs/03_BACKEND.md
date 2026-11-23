@@ -88,6 +88,13 @@ below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
   preferences.
 - `app/routers/it_accounts.py` — `/api/it/accounts`: the Password Resets page (IT support /
   admin): list people and account states, issue a temporary password, record a personal email.
+- `app/routers/reports.py` (2026-11-23) — `/api/reports`: the Reports page. Read-only figures
+  over `tickets`, `agent_runs` (incl. `cost_usd`), `feedback` and `leave_requests`; CSV and Excel
+  (openpyxl) exports. HR/admin only; the `report_scope` dependency forces HR to `team=hr` (403
+  for `all`/`it`) and limits `days` to 30/90/180/365. `hr_cases` are never included (HR-only,
+  admins may not see them). Export cells starting with `= + - @` (or tab/CR) get a leading `'`
+  (`safe_cell`) against formula injection. Definitions (solved by AI, overdue, teams) are in the
+  module docstring and `docs/06_DECISIONS.md`.
 - Agents added since Phase 3 (`app/agents/`): `clarify.py` (clarifying questions for vague
   messages), `spelling.py` (typo fixes before routing), `leave_request.py` (step-by-step leave),
   `password_reset.py` (company account password help), `payslip.py` (own payslip in chat),
@@ -141,6 +148,11 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/eval/runs/{id}` | admin | — | one eval run's summary + full per-question `eval_results` breakdown |
 | POST | `/api/admin/reset-demo` | admin | — | `{success, message}` (wipes + reseeds all data) |
 | GET | `/api/costs` | hr/admin | `?days=` | token/$ breakdown by day/route/model |
+| GET | `/api/reports/summary` | hr/admin (HR: HR data only) | `?days=30\|90\|180\|365&team=all\|it\|hr` | conversations, solved by AI, escalated, AI-solved rate (null when nothing to measure), tickets total/open/overdue/resolved by staff, avg rating, AI cost, leave counts (null for IT) |
+| GET | `/api/reports/monthly` | hr/admin (HR: HR data only) | same | `{team, days, months: [...]}` one row per month: same measures per month, empty months included |
+| GET | `/api/reports/breakdown` | hr/admin (HR: HR data only) | same | tickets by team (IT/HR), status, priority, category |
+| GET | `/api/reports/export.csv` | hr/admin (HR: HR data only) | same | CSV download: Summary, Monthly, Breakdown, Tickets sections; formula-injection safe |
+| GET | `/api/reports/export.xlsx` | hr/admin (HR: HR data only) | same | Excel download, one sheet per section; formula-injection safe |
 | GET | `/api/hr/overview` | hr/admin | — | headcount by dept, leave-request counts, leave-balance utilization, upcoming approved leave |
 | GET | `/api/hr/leave-requests` | hr/admin | `?status=` | list of leave requests |
 | PATCH | `/api/hr/leave-requests/{id}/decide` | hr/admin | `{decision}` | `{id, status}` — approving increments the matching `leave_balances.used_days` |

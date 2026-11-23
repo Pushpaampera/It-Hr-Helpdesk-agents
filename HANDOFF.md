@@ -1,6 +1,7 @@
 # HANDOFF.md — what the project is right now
 
-**Last updated: 2026-11-23** (checked against the code at commit `0a9af2e`).
+**Last updated: 2026-11-23** (checked against the code at commit `0a9af2e`; Reports page added
+the same day, see `docs/07_CHANGELOG.md`).
 
 This file is the **current-state snapshot**: what exists today, who can do what, how to run it.
 It is rewritten, not appended to, whenever something it describes changes.
@@ -28,8 +29,8 @@ There is **no manager role** any more (replaced by IT support on 2026-11-19, mig
 |------|---------------|--------------|
 | employee | Overview, Ask the Assistant, Tickets, Talk to HR | Ask questions, request leave / access / payslips / password help, follow their tickets, raise private HR cases |
 | it_support | Overview, Ask the Assistant, Tickets, Password Resets, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; also use the assistant for their own needs |
-| hr | Overview, Ask the Assistant, Tickets, HR Dashboard, Private Cases, Company Policies | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin) |
-| admin | Overview, Ask the Assistant, Tickets, Password Resets, Approvals, Company Policies, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Decide access requests, answer IT/HR questions on tickets, watch agents live, run evaluations, see costs and the audit log |
+| hr | Overview, Ask the Assistant, Tickets, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), HR-only reports + CSV/Excel |
+| admin | Overview, Ask the Assistant, Tickets, Password Resets, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Decide access requests, answer IT/HR questions on tickets, watch agents live, run evaluations, reports for every team, see costs and the audit log |
 
 Source of truth: `frontend/src/layouts/navItems.ts` (sidebar) and `backend/app/deps.py` +
 each router's `require_roles(...)` (real enforcement).
@@ -85,6 +86,11 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
   spacing, stop animations), Light / Dark / Match my device. Dark is black/grey/white only.
 - **Sessions**: each browser tab keeps its own sign-in (sessionStorage), so you can be Emma in one
   tab and Hannah in another.
+- **Reports** (HR + admin, `/app/reports`, `routers/reports.py`): AI-solved vs needed a person,
+  AI-solved rate, open/overdue tickets, average rating, AI cost per month, tickets by team /
+  status / priority / category; 30/90/180/365-day periods; admin can filter by team, HR always
+  see HR data only (enforced in the backend). Download CSV / Excel (formula-injection safe).
+  Read-only. Private HR cases are never included.
 - **Admin tools**: Control Room (live agent feed), Reinforcement Lab, Evaluation (70 golden
   questions), Costs, Audit Log.
 - **Removed on purpose**: the manager role, the Team page and `/api/team` (2026-11-20), the 3D
@@ -99,7 +105,8 @@ poetry run migrate        # applies backend/migrations/*.sql in order (now 0001-
 poetry run reset-demo     # restore the small demo data set (do this before a demo)
 poetry run refresh-kb     # re-embed only help articles whose text changed
 poetry run dev            # backend on APP_PORT (default 8000)
-poetry run pytest -q      # 191 tests as of 2026-11-20 (see warning below)
+poetry run pytest -q      # 255 tests (see warning below); reports only, no reset:
+                          #   poetry run pytest tests/test_reports.py -q --noconftest
 poetry run eval           # 70-question golden-set evaluation
 
 cd frontend

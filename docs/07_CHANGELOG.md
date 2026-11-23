@@ -1,5 +1,31 @@
 # 07 — Changelog
 
+### 2026-11-23 — Reports page for HR and admin (with CSV / Excel download)
+- **Why**: the operator asked for reports: how much the AI solves vs staff, open and overdue
+  tickets, ratings and AI cost per month, downloadable for HR and admin.
+- **Backend** `app/routers/reports.py` (new; registered in `app/main.py`): `GET /api/reports/summary`,
+  `/monthly`, `/breakdown`, `/export.csv`, `/export.xlsx`. Read-only SQL over `tickets`,
+  `agent_runs` (incl. `cost_usd`), `feedback`, `leave_requests`. Access enforced on the server
+  (`report_scope`): HR + admin only; HR always get HR data (403 for `team=all`/`it`); `days` must
+  be 30/90/180/365. Overdue reuses `ticketing.SLA_HOURS`. Private HR cases are never included.
+  Exports: cells starting with `= + - @` (and tab/CR) get a leading `'`; Excel strips control
+  characters. AI-solved rate is `null` ("—") when there is nothing to measure. Definitions in
+  `docs/06_DECISIONS.md`.
+- **Dependency**: `openpyxl` 3.1.5 (+ `et-xmlfile` 2.0.0) via `poetry add openpyxl`
+  (`pyproject.toml`, `poetry.lock`); no other package changed.
+- **Frontend** `pages/dashboard/Reports.tsx` (new): period buttons, team select (admin only; HR
+  sees "HR"), summary cards, monthly charts (solved by AI vs needed a person, AI-solved rate, AI
+  cost), by-team / status / priority / category charts, month-by-month table, Download CSV / Excel.
+  `routes.tsx` (`/app/reports`), `layouts/navItems.ts` ("Reports" for hr + admin),
+  `api/types.ts` (report types), `api/client.ts` (`apiDownload`: authenticated file download).
+- **Tests** `tests/test_reports.py` (new, 64, read-only): **64 passed** with `--noconftest` (no
+  demo-data reset). Full suite not re-run (255 collected). `tsc -b --noEmit` clean.
+- **Checked in Chrome** (playwright-core, headless): admin (all/IT, 30-365 days, CSV + Excel
+  downloads, keyboard on period buttons, dark theme), HR (no team choice, HR data, no "By team"
+  chart), IT support (no sidebar item), 390px phone width (no horizontal scroll); axe WCAG 2.2 AA:
+  no violations on admin light/dark and HR. No data was created or changed.
+- Docs: `HANDOFF.md`, `PROGRESS.md`, `docs/03`, `04`, `05`, `06`, `08`.
+
 ### 2026-11-23 — Docs brought up to date; rule to keep them current
 - **Why**: `HANDOFF.md` hadn't changed since 2026-11-04 (it still described the manager role, the
   Team page, the 3D robots, `mark.manager` and 24 tests), `PROGRESS.md` still said work from

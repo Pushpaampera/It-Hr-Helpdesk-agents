@@ -533,3 +533,51 @@ export type AccountsResponse = { people: AccountPerson[]; systems: { system: Com
 export type AccountResetResponse = {
   temporary_password: string; expires_at: string; system: CompanySystem; account: string; person: AccountPerson;
 };
+
+// GET /api/reports/summary | /monthly | /breakdown (hr/admin; HR always gets HR data only)
+export type ReportTeam = "all" | "it" | "hr";
+export type ReportDays = 30 | 90 | 180 | 365;
+export type ReportSummary = {
+  team: ReportTeam;
+  days: ReportDays;
+  generated_at: string;
+  conversations: number;
+  solved_by_ai: number;
+  escalated_to_staff: number;
+  /** null when no question ended in an answer or a ticket (nothing to measure). */
+  ai_solved_rate: number | null;
+  tickets_total: number;
+  tickets_open: number;
+  tickets_overdue: number;
+  resolved_by_staff: number;
+  avg_rating: number | null;
+  ratings_count: number;
+  ai_cost_usd: number;
+  /** null when the team filter is IT (leave is HR data). */
+  leave_requests: { total: number; pending: number; approved: number; rejected: number } | null;
+};
+export type ReportMonth = {
+  month: string; // YYYY-MM
+  conversations: number;
+  solved_by_ai: number;
+  escalated_to_staff: number;
+  /** null when no question ended in an answer or a ticket (nothing to measure). */
+  ai_solved_rate: number | null;
+  tickets_created: number;
+  tickets_resolved: number;
+  avg_rating: number | null;
+  ai_cost_usd: number;
+  leave_requests: number | null;
+};
+export type ReportMonthly = { team: ReportTeam; days: ReportDays; months: ReportMonth[] };
+export type ReportBreakdown = {
+  team: ReportTeam;
+  days: ReportDays;
+  by_team: {
+    team: string; conversations: number; solved_by_ai: number; escalated_to_staff: number; ai_solved_rate: number | null;
+    tickets: number; open: number; overdue: number; resolved_by_staff: number;
+  }[];
+  by_status: { status: string; count: number }[];
+  by_priority: { priority: string; count: number }[];
+  by_category: { category: string; count: number }[];
+};

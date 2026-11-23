@@ -2,7 +2,7 @@
  * is now `implemented: true` as of Phase 11 (Control Room/Reinforcement Lab/Evaluation/Costs/
  * Audit Log, all admin-only). */
 import {
-  BookOpen, Brain, CheckSquare, ClipboardCheck, DollarSign, HeartHandshake, KeyRound,
+  BarChart3, BookOpen, Brain, CheckSquare, ClipboardCheck, DollarSign, HeartHandshake, KeyRound,
   LayoutDashboard, LockKeyhole, MessageCircle, MessageCircleHeart, Radar, ScrollText, Ticket,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -36,6 +36,8 @@ export const NAV_ITEMS: NavItem[] = [
   // Confidential cases: HR only. Deliberately NOT admin or IT support.
   { label: "Private Cases", path: "/app/hr-cases", icon: LockKeyhole, roles: ["hr"], implemented: true },
   { label: "Company Policies", path: "/app/kb", icon: BookOpen, roles: ["hr", "admin"], implemented: true },
+  // AI vs staff, tickets, ratings, AI cost; CSV / Excel download. HR see HR data only (backend-enforced).
+  { label: "Reports", path: "/app/reports", icon: BarChart3, roles: ["hr", "admin"], implemented: true },
   { label: "Control Room", path: "/app/control-room", icon: Radar, roles: ["admin"], implemented: true },
   { label: "Reinforcement Lab", path: "/app/reinforcement-lab", icon: Brain, roles: ["admin"], implemented: true },
   { label: "Evaluation", path: "/app/evaluation", icon: ClipboardCheck, roles: ["admin"], implemented: true },

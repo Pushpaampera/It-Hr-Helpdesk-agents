@@ -1,5 +1,38 @@
 # 06 — Decision Log
 
+### 2026-11-23 — Reports: what each number means, and who sees what
+**Decision** (`backend/app/routers/reports.py`):
+- **Solved by AI** = an agent run with `status='resolved'` AND `outcome='resolved'`. Runs the
+  privacy guard stopped are also stored as `resolved` (outcome `blocked`), as are `moved_on`
+  runs; counting those would inflate the AI's score. **Escalated** = `status='escalated'` (a
+  ticket was raised). **AI-solved rate** = solved / (solved + escalated), i.e. of the questions
+  that ended in an answer or a ticket. Clarifying questions and errors are in neither. When
+  there is nothing to measure the rate is `null` (shown "—"), never 0%: an empty month must not
+  look like the AI failed.
+- **Overdue** reuses `agents/ticketing.py` `SLA_HOURS` (the SQL `CASE` is generated from it), so
+  the Reports page and the Tickets page can never disagree.
+- **Every figure counts items created in the chosen period**, including open/overdue (tickets
+  raised in the period that are still open/overdue). One rule for all numbers is easier to read
+  than a mix of "in the period" and "right now".
+- **Teams** follow the existing ticket rules (`TEAM_CATEGORY_SQL`): IT = categories IT + General
+  and chats routed IT or OTHER; HR = category HR, chats routed HR, and leave requests. Chats the
+  guard blocked before routing have no route, so they only count under "All teams" (that's why
+  IT + HR can be less than All).
+- **Access**: HR and admin only, enforced by the `report_scope` dependency. HR are forced to HR
+  data; asking for `team=all` or `team=it` is a 403, not a silent switch, so a wrong request is
+  visible. `days` must be 30/90/180/365 (422 otherwise).
+- **Private HR cases are never in reports**: they're HR-only and admins must not see them, and a
+  report is downloadable by admins.
+- **Exports**: one `build_sections` feeds both CSV and Excel so they always match. Text cells
+  starting with `= + - @` (plus tab/CR, per OWASP) get a leading `'` against formula injection;
+  numbers stay numbers. The Tickets section has no employee names (not needed for a report).
+  Excel drops control characters openpyxl can't store.
+- **Read-only**: no audit-log row is written for a report view or download (the operator asked
+  for no data changes); can be added later if wanted.
+**Alternatives rejected**: counting all `resolved` runs as AI-solved (counts blocked requests as
+wins); a separate SLA definition in SQL (would drift from the Tickets page); including hr_cases
+counts (breaks the HR-only rule).
+
 ### 2026-11-04 — Rebrand colors/logo pulled from the real amperadei.com site, not invented
 **Decision**: `src/design/tokens.css`'s primary accent and agent colors were changed twice in
 one session. First pass: an original "robotics-industrial" palette invented from scratch

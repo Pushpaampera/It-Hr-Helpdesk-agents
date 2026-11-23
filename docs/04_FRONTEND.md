@@ -23,6 +23,7 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | `/app/approvals` | `Approvals` | admin | Access requests (`POST /api/approvals/{id}/decide`; **POST**, not PATCH). |
 | `/app/hr-insights` | `HrInsights` | hr | "HR Dashboard": leave approvals, who's away. |
 | `/app/kb` | `KnowledgeBase` | hr, admin | "Company Policies": search/compare/read the help articles. |
+| `/app/reports` | `Reports` | hr, admin | Period filter (30/90/180/365 days), team filter (admin only; HR always HR), summary cards, monthly charts (solved by AI vs needed a person, AI-solved rate, AI cost), tickets by team/status/priority/category, month-by-month table, Download CSV / Excel (`/api/reports/*`). |
 | `/app/control-room` | `ControlRoom` | admin | Live feed of agent activity (`GET /api/agents/live`), recent runs + replay. |
 | `/app/reinforcement-lab` | `ReinforcementLab` | admin | The strategy learner's state (`GET /api/bandit/stats`). |
 | `/app/evaluation` | `Evaluation` | admin | Run and inspect the 70-question golden set. |
@@ -126,6 +127,10 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   a real duplicate-key bug caught via live browser testing (`docs/phases/PHASE_11.md`).
 - `src/pages/dashboard/AuditLog.tsx` (Phase 11) — the real `audit_log` table, filterable by
   action.
+- `src/pages/dashboard/Reports.tsx` (2026-11-23) — the Reports page (HR + admin). Every chart has
+  a hidden `ChartTable` for screen readers, plus a visible month-by-month table. Downloads use
+  `apiDownload` in `src/api/client.ts` (fetch with the bearer token → blob → save under the
+  server's filename), because a plain link can't send the Authorization header.
 - `src/three/RoboCompanion.tsx` (2026-11-04, post-Phase-12 rebrand) — a procedural low-poly
   robot built from Three.js primitives (no model file), with a real idle animation loop (bob,
   sway, head-turn, pulsing eye glow), respecting `reduceMotion`. Used in the Landing hero and

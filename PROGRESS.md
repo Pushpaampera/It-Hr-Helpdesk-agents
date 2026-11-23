@@ -6,6 +6,20 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
+## RESUME HERE (2026-11-23, later): Reports page built, NOT yet committed
+- **New**: Reports for HR + admin (`/app/reports`, `backend/app/routers/reports.py`): AI-solved
+  vs needed a person, AI-solved rate, open/overdue tickets, average rating, AI cost per month,
+  tickets by team/status/priority/category, CSV + Excel download (formula-injection safe). HR see
+  HR data only (server-enforced). Details: `docs/07_CHANGELOG.md`; definitions: `docs/06`.
+- **Not yet committed** (the operator commits manually): new `routers/reports.py`,
+  `tests/test_reports.py`, `pages/dashboard/Reports.tsx`; edited `main.py`, `pyproject.toml`,
+  `poetry.lock`, `routes.tsx`, `navItems.ts`, `api/types.ts`, `api/client.ts` and the docs.
+- **Tests**: `test_reports.py` 64 passed (read-only, `--noconftest`). The full 255-test suite has
+  not been run (it resets the demo data); run it when that's OK.
+- **Still open**: 30-real-question answer-quality pass (from 2026-11-04). Optional: audit-log
+  entry for report downloads (left out to keep reports read-only).
+- **Next step**: operator review + commit; then ask what's next.
+
 ## RESUME HERE (2026-11-23)
 - **Everything is committed** (`git status` clean at `0a9af2e`). The "Not yet committed" notes in
   the 2026-11-17 to 2026-11-19 entries below are out of date: that work landed in commits

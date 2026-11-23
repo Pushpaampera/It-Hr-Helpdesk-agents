@@ -16,6 +16,7 @@ import KnowledgeBase from "./pages/dashboard/KnowledgeBase";
 import Overview from "./pages/dashboard/Overview";
 import PasswordResets from "./pages/dashboard/PasswordResets";
 import ReinforcementLab from "./pages/dashboard/ReinforcementLab";
+import Reports from "./pages/dashboard/Reports";
 import Tickets from "./pages/dashboard/Tickets";
 import TalkToHr from "./pages/dashboard/TalkToHr";
 import HrCases from "./pages/dashboard/HrCases";
@@ -43,6 +44,7 @@ export default function AppRoutes() {
           <Route path="approvals" element={<Approvals />} />
           <Route path="hr-insights" element={<HrInsights />} />
           <Route path="kb" element={<KnowledgeBase />} />
+          <Route path="reports" element={<Reports />} />
           <Route path="control-room" element={<ControlRoom />} />
           <Route path="reinforcement-lab" element={<ReinforcementLab />} />
           <Route path="evaluation" element={<Evaluation />} />

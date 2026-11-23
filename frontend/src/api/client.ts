@@ -55,3 +55,36 @@ export function apiPut<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export default apiFetch;
+
+/** Downloads a file from the API (e.g. a CSV / Excel report) with the signed-in person's token,
+ * since a plain <a href> can't send the Authorization header. Saves it under the server's
+ * filename (Content-Disposition), or `fallbackName`. */
+export async function apiDownload(path: string, fallbackName: string): Promise<void> {
+  const token = useAuthStore.getState().token;
+  const headers = new Headers();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const res = await fetch(`/api${path}`, { method: "GET", headers });
+  if (res.status === 401) useAuthStore.getState().logout();
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {
+      // No JSON body — fall back to statusText.
+    }
+    throw new ApiError(res.status, detail);
+  }
+
+  const match = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = match?.[1] ?? fallbackName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Revoke a moment later: revoking straight away can cancel the download in some browsers.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
