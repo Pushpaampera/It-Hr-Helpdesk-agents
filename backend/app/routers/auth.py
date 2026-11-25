@@ -4,16 +4,21 @@ only in the UI.
 Temporary passwords (issued by the assistant's verified reset or by IT support, see
 app/mock_apis/it_system.py) work for 15 minutes and only to choose a new password: signing in with
 one returns `must_change_password: true` and a token that is good for nothing but
-POST /api/auth/change-password (enforced in app/deps.py)."""
+POST /api/auth/change-password (enforced in app/deps.py).
+
+Sign-in is throttled (app/login_guard.py): too many wrong passwords for one account or from one
+computer block further tries for a while, and an unknown email takes as long to refuse as a wrong
+password, so the answer never reveals which accounts exist."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import get_current_user
+from app.login_guard import clear_failures, client_ip, ensure_not_blocked, record_failure
 from app.mock_apis import log_action
 from app.models.user import User
 from app.security import create_access_token, hash_password, password_problem, verify_password
@@ -54,12 +59,21 @@ class LoginResponse(BaseModel):
     user: UserOut
 
 
+# Checked against when the email has no account, so that answer takes as long as a wrong password.
+_DUMMY_HASH = hash_password("no-such-account")
+
+
 @router.post("/login", response_model=LoginResponse)
-def login(req: LoginRequest, db: Session = Depends(get_db)):
+def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     email = req.email.strip()
+    throttle_key, ip = email.lower(), client_ip(request)
+    ensure_not_blocked(db, throttle_key, ip)
     user = db.execute(text("SELECT * FROM users WHERE email = :email"), {"email": email}).mappings().first()
-    if user is None or not verify_password(req.password, user["password_hash"]):
+    password_ok = verify_password(req.password, user["password_hash"] if user else _DUMMY_HASH)
+    if user is None or not password_ok:
+        record_failure(db, throttle_key, ip)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+    clear_failures(db, throttle_key)
     if not user["is_active"]:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "This account is deactivated")
 

@@ -50,6 +50,7 @@ def _lexical_candidates(conn, query: str, dept: str | None, limit: int) -> list[
         FROM kb_chunks c
         JOIN knowledge_articles a ON a.id = c.article_id
         WHERE c.tsv @@ websearch_to_tsquery('english', :q)
+          AND a.archived_at IS NULL
         {dept_filter}
         ORDER BY raw_score DESC
         LIMIT :limit
@@ -72,6 +73,7 @@ def _vector_candidates(conn, query_vec: list[float], dept: str | None, limit: in
         FROM kb_chunks c
         JOIN knowledge_articles a ON a.id = c.article_id
         WHERE c.embedding IS NOT NULL
+          AND a.archived_at IS NULL
         {dept_filter}
         ORDER BY c.embedding <=> (:qvec)::vector
         LIMIT :limit

@@ -1,5 +1,154 @@
 # 07 — Changelog
 
+### 2026-11-25 (evening) — People page: admins add, edit, deactivate and reactivate people
+- **Why**: Request Hub gap #2 (PM's list). New employees could only be added directly in the
+  database. The operator chose: admin only; a new person's first password works for 7 days.
+- **Backend** `app/routers/users.py` (new; registered in `app/main.py`), admin only:
+  `GET /api/admin/users` (search, role and active/deactivated filters, plus the departments in
+  use), `POST /api/admin/users` (adds a person: temporary password shown once, valid 7 days, must
+  be changed at first sign-in through the existing `/change-password` flow; standard leave
+  balances from the HR policy: 24 annual, 12 sick, 7 casual, 112 parental), `PATCH
+  /api/admin/users/{id}` (name, email, role, department, title, personal email; `null` clears the
+  personal email), `POST .../{id}/deactivate`, `POST .../{id}/reactivate`. Nobody is deleted.
+- **Rules**: work emails unique whatever the case (stored lower-case); an admin can't change
+  their own role or deactivate themselves; there is always at least one active admin.
+  Deactivating signs the person out at once (`deps.py` already refuses inactive users). Their
+  open tickets go back to the queue (`in_progress` → `open`, internal ticket note) and so do
+  their open HR cases (system message), and the owning team gets a bell notification. Moving
+  someone to another role releases what the new role can't do: tickets unless the new role is
+  admin; HR cases whenever they leave HR. Audit log: `user_created`, `user_updated`,
+  `user_deactivated`, `user_reactivated`.
+- **Frontend**: new `pages/dashboard/People.tsx` (list + search + role / status filters, Add a
+  person, details panel with edit, Reset password, Deactivate / Reactivate with a confirm
+  dialog; the temporary password is shown once with Copy, worded like Password Resets) and
+  `components/people/PersonForm.tsx`; `routes.tsx` (`/app/people`), `layouts/navItems.ts`
+  ("People", admin), `api/types.ts`. `PasswordResets.tsx`: `?q=<email>` fills in the search and
+  opens that person (used by People's "Reset password").
+- **No migration**: the `users` table already had every column needed.
+- **Tests** `tests/test_users.py` (new, 8): **8 passed**; with the sign-in, security, policies and
+  health files: 50 passed (`--noconftest`); `tsc` clean. **Chrome** on the running app, 19 checks
+  passed: add a person (empty form explains what's missing, password shown once, "Hasn't signed
+  in yet"), the new person signs in and is sent to choose a password, duplicate email refused,
+  own role locked and no Deactivate on own account, edit, Reset password opens Password Resets on
+  that person, deactivate + reactivate (dark theme), IT support has no People page, 390px phone
+  width; axe clean on every view. Found and fixed while testing: overlapping Department / Job
+  title fields; the previous person's details showing for a moment when switching people.
+  All test people deleted; the 6 demo people are unchanged.
+
+### 2026-11-25 (later) — Sign-in throttling, security headers, production mode
+- **Why**: the app is going onto a company server for real employees. Before this, a password
+  could be guessed without limit; sign-in revealed which emails have accounts (a wrong email
+  answered faster than a wrong password); if `.env` had no `JWT_SECRET` the app silently used a
+  public default, so anyone could forge a sign-in as admin; there were no browser security
+  headers and the API docs were open.
+- **Sign-in throttling** (`app/login_guard.py`, new; used by `POST /api/auth/login`): 5 wrong
+  passwords for one account in 15 minutes block that account's sign-in, 20 from one computer
+  block that computer, until the window has passed (429 + `Retry-After`; the message shows on
+  the sign-in page's existing error line). Unknown emails count like real ones; a successful
+  sign-in clears the account's count; email case doesn't matter. Stored in the database
+  (migration `0014_login_attempts.sql`), so limits survive restarts. Each lock is written once to
+  the audit log (`login_locked`). Limits are `.env` settings. `reset-demo` empties the table.
+- **Same answer time** (`routers/auth.py`): an unknown email is checked against a stand-in
+  password hash, so it takes as long as a wrong password (measured 213 vs 215 ms).
+- **Production mode** (`APP_ENV=production`, `config.py` + `main.py`): refuses to start when
+  `JWT_SECRET` is missing, the development default or under 32 characters; turns off `/docs`,
+  `/redoc`, `/openapi.json`; adds HSTS. Development is unchanged.
+- **Security headers** (`main.py` middleware, every response): `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`,
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (not on the docs pages),
+  `Cache-Control: no-store` on `/api/*`. A header a route sets itself is kept.
+- **Files**: new `app/login_guard.py`, `migrations/0014_login_attempts.sql`,
+  `tests/test_login_security.py`; edited `routers/auth.py`, `main.py`, `config.py`,
+  `seed/generators/demo_data.py` (`login_attempts` in the reset list), `.env.example`. No new
+  packages, no frontend change. Dev DB backed up
+  (`backups/db-before-login-attempts-20261125-171225.dump`), then 0014 applied.
+- **Tests**: `test_login_security.py` 12 passed; with `test_auth_api.py`, `test_policies.py`,
+  `test_reports.py`, `test_retrieval.py`, `test_health.py`: 110 passed (`--noconftest`). Production
+  mode checked by starting it with a missing / short / strong secret. **Chrome** on the running
+  app: 5 wrong passwords show the usual message, the 6th shows the block message; Emma signs in
+  normally and the assistant still answers over the live stream. Test attempts deleted.
+- **Not changed, flagged**: the sign-in page's "Quick sign-in" demo buttons and the printed demo
+  password must be hidden before company use.
+
+### 2026-11-25 (later) — One sign-in per browser, shared by every tab
+- **Why**: the operator could be employee, IT support and HR in different tabs of the same
+  browser at once. Normal sites (and a real company tool) have one sign-in per browser, so every
+  tab is the same person. This undoes the per-tab sessions of 2026-11-19.
+- **Now** (`frontend/src/store/authStore.ts`): the session is saved in localStorage
+  (`helpdesk.auth`). A `storage` listener keeps the other open tabs in step: a different token
+  (signed in, switched account, signed out) reloads that tab, so its data, live streams and
+  polling restart as the right person, or it lands on /login. The same token with updated user
+  details only refreshes the store. The most recent per-tab login (`helpdesk.auth.last`) is
+  moved over once, so nobody gets signed out by this change.
+- **To try two roles side by side**: use a second browser or a private window.
+- **Docs**: `HANDOFF.md`, `docs/04_FRONTEND.md`.
+- **Tests**: `tsc` clean. Not yet checked in a browser (Playwright isn't installed); the operator
+  is checking it by hand.
+
+### 2026-11-25 (later) — Company Policies: each team sees only its own policies
+- **Why**: the operator saw IT support (Ivan) reading the full list of HR policies. IT support
+  must only see, read, add and update IT policies, with no access at all to HR's.
+- **Rule now** (server-side, `routers/policies.py` `visible_departments`): IT support see only IT
+  policies, HR only HR policies, admin both. The other team's policies are not listed, opening one
+  (or its earlier versions) returns 404, updating / removing one returns 404, and
+  `/api/kb/search` + `/api/kb/compare` are limited to the person's own department (asking for the
+  other one → 403). Employees are unchanged (no page). The assistant is not affected: it searches
+  the knowledge base directly, so Ivan can still ask it about his own leave.
+- **Notifications**: only the policy's own team and admins get a link; the other team is told
+  (the policy still applies to them as employees) but without a link.
+- **Frontend** `KnowledgeBase.tsx`: no department choice for HR / IT support (fixed to their
+  team), team-specific search examples. Also fixed: a new search now closes the policy that was
+  open, so its results are no longer hidden behind it.
+- **Files**: `routers/policies.py`, `routers/kb.py`, `KnowledgeBase.tsx`, `tests/test_policies.py`.
+- **Tests**: `test_policies.py` 17 passed (new: IT support can't list, open, search or see the
+  versions of HR policies, and the other way round) + `test_retrieval.py` 4 passed
+  (`--noconftest`); `tsc` clean. **Chrome**, 12 checks passed on the running app: HR list 40 HR
+  policies only, IT support 60 IT only, no department choice for either, IT support's search for
+  "parental leave" shows no HR policy, IT support can't open an HR policy even by its address,
+  the HR notification reaches IT support without a link, admin still sees both; axe clean. Test
+  data deleted afterwards.
+
+### 2026-11-25 — Company Policies: HR and IT support add, update and remove their own policies
+- **Why**: the operator asked for HR and IT support to upload new or updated policies
+  themselves, saved in the database, so the assistant and everyone else know straight away.
+  Before this, changing a policy meant editing `seed/generators/knowledge.py` and running
+  `poetry run refresh-kb`, which couldn't add new policies.
+- **Who** (enforced on the server): HR manage HR policies, IT support IT policies, admin both.
+  HR, IT support and admin can list policies and see earlier versions; employees can't.
+  IT support now has Company Policies in the sidebar.
+- **Backend** `app/routers/policies.py` (new; registered in `app/main.py`):
+  `GET /api/kb/articles` (list + which departments you manage), `POST /api/kb/articles` (add),
+  `PUT /api/kb/articles/{id}` (`mode`: `append` adds the text under "## Update (date)", `replace`
+  replaces it and may change title/category), `DELETE /api/kb/articles/{id}` (removes: hidden,
+  not deleted), `GET /api/kb/articles/{id}/versions`, `POST /api/kb/extract-text` (reads a
+  PDF / .docx / .txt / .md file up to 10 MB and returns its text; stores nothing). Saving chunks
+  and embeds the policy the same way as the seed, so the assistant uses it on the next question.
+  Same title twice in a department → 409. Every change is in the audit log (`policy_added`,
+  `policy_updated`, `policy_removed`). "Let everyone know" sends a bell notification (kind
+  `policy`) to everyone else: staff get a link to the policy, employees get none (no page).
+- **Migration** `0013_policy_management.sql`: `knowledge_articles.changed_in_app`,
+  `updated_by_name`, `archived_at`; new table `knowledge_article_versions`. Applied to the dev DB
+  (dump first: `backups/db-before-policy-management-20261125-162415.dump`).
+- **Changed so nothing else breaks**: `rag/retriever.py` skips removed policies (both queries);
+  `seed.py` `refresh-kb` skips policies changed in the app (so it can't undo HR's edits);
+  `routers/kb.py` article reader returns `updated_by_name` and 404 for removed policies.
+- **Dependency**: `pypdf` 7.1.1 via `poetry add pypdf` (no other package changed). Word files
+  are read with the standard library.
+- **Frontend**: `pages/dashboard/KnowledgeBase.tsx` (list of all policies, Add a policy,
+  Update / Remove on a policy you manage, earlier versions, opens `?article=<id>` from a
+  notification; search and compare unchanged); new `components/policies/PolicyForm.tsx`;
+  `api/client.ts` (`apiDelete`, `apiUpload`), `api/types.ts`, `layouts/navItems.ts`.
+- **Tests** `tests/test_policies.py` (new, 16): **16 passed**, plus `test_retrieval.py` 4 passed
+  (`--noconftest`, no demo-data reset; test policies are deleted afterwards). `tsc -b --noEmit`
+  clean.
+- **Checked in Chrome** (playwright-core, headless), 26 checks passed: HR added a policy from a
+  Word file, updated it (version 2, version 1 kept), can't change IT policies; IT support got the
+  notification, it opened the policy, can't change HR policies; employee got the notification
+  and has no page; admin picks the department and removed it; dark theme; 390px phone width.
+  axe WCAG 2.2 AA: no violations on the list, add form, update form, reader (light + dark).
+  Test policies and their notifications were deleted afterwards.
+- Docs: `HANDOFF.md`, `PROGRESS.md`, `docs/02`, `03`, `04`, `05`, `06`.
+
 ### 2026-11-23 — Reports page for HR and admin (with CSV / Excel download)
 - **Why**: the operator asked for reports: how much the AI solves vs staff, open and overdue
   tickets, ratings and AI cost per month, downloadable for HR and admin.

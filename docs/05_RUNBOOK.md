@@ -40,6 +40,8 @@ poetry run reset-demo                     # restore the small hand-written demo 
 poetry run refresh-kb                     # after editing help articles in
                                            # seed/generators/knowledge.py: re-chunks and
                                            # re-embeds only the articles whose text changed
+                                           # (skips policies changed on the Company Policies
+                                           # page; HR / IT support normally use that page)
 ```
 
 ## Verifying everything is working
@@ -85,7 +87,23 @@ database, never anything containing real data.
 
 ## `.env` variables (names only — see `.env.example`; never put real values in this file)
 `GROQ_API_KEY`, `GEMINI_API_KEY`, `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRE_MINUTES`,
-`FRONTEND_ORIGIN`, `LLM_MOCK_MODE`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`.
+`FRONTEND_ORIGIN`, `LLM_MOCK_MODE`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `APP_ENV`,
+`LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_MINUTES`.
+
+## Running on the company server (production)
+- Set `APP_ENV=production` and a `JWT_SECRET` of at least 32 random characters in `.env`
+  (for example the output of `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
+  The backend refuses to start otherwise, with a message saying why.
+- Production turns off `/docs`, `/redoc` and `/openapi.json` and sends HSTS (HTTPS only), so
+  serve the site over HTTPS.
+- **Behind a proxy or load balancer**, start uvicorn with `--proxy-headers
+  --forwarded-allow-ips=<the proxy's address>`. Without it every visitor appears to come from
+  the proxy, and the per-computer sign-in limit (20 failures) would block everyone at once.
+- The frontend's own security headers are set by the web server that serves the built frontend
+  (`npm run build` output), not by the backend.
+- Someone locked out by wrong passwords: wait `LOGIN_WINDOW_MINUTES` (15), or clear their rows:
+  `DELETE FROM login_attempts WHERE email = '<their email, lower-case>'`. `reset-demo` clears all.
+- Before company use, hide the sign-in page's "Quick sign-in" demo buttons and demo password.
 
 ## Troubleshooting
 - **`DATABASE_URL is not set`** when running `migrate`/`dev`/`seed`: `.env` is missing or empty

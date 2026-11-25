@@ -1,23 +1,34 @@
-/** Policy Knowledge Base page (hr/admin). Search over the real RAG knowledge base
+/** Company Policies page (HR, IT support, admin). Search over the real RAG knowledge base
  * (GET /api/kb/search) with a dept filter, a "compare strategies" view
  * (GET /api/kb/compare — the lexical-vs-semantic-vs-hybrid demo the bandit picks between), and
- * an article reader (GET /api/kb/articles/{id}). */
-import { Search } from "lucide-react";
-import { useEffect, useState } from "react";
+ * an article reader (GET /api/kb/articles/{id}).
+ *
+ * Managing policies (backend/app/routers/policies.py): HR see and manage only HR policies, IT
+ * support only IT policies, admin both (enforced on the server; for HR and IT support the
+ * department is fixed, so there is no department choice). A list of the policies, Add a policy,
+ * Update (add to it or replace it) and Remove, with earlier versions kept. A notification links
+ * here as ?article=<id>&n=<notification id> and opens that policy. */
+import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
-import { apiGet } from "../../api/client";
-import type { KbArticleDetail, KbResult } from "../../api/types";
+import { ApiError, apiDelete, apiGet } from "../../api/client";
+import type { KbArticle, KbArticleDetail, KbResult, PolicyDept, PolicyList, PolicySummary, PolicyVersion } from "../../api/types";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
+import ConfirmModal from "../../components/ui/ConfirmModal";
 import InfoBanner from "../../components/ui/InfoBanner";
 import InfoTooltip from "../../components/ui/InfoTooltip";
 import Panel from "../../components/ui/Panel";
 import TextField from "../../components/ui/TextField";
 import DashboardHeader from "../../components/dashboard/DashboardHeader";
+import PolicyForm from "../../components/policies/PolicyForm";
 import PageTransition from "../../design/pageTransition";
 import hover from "../../design/hoverEffects.module.css";
 
 const STRATEGIES = ["lexical_heavy", "semantic_heavy", "hybrid_rerank"] as const;
+const LIST_PAGE_SIZE = 25;
+const hintStyle = { fontSize: "0.8125rem", color: "var(--text-muted)" } as const;
 
 // Visible labels only — the internal strategy id strings stay as-is for API calls/keys.
 function formatStrategyName(name: string): string {
@@ -26,6 +37,19 @@ function formatStrategyName(name: string): string {
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(" ");
 }
+
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** "Version 3 · changed by Hannah HR on 25 Nov 2026", "Version 1 · added by Hannah HR on …",
+ * or "Version 1 · original policy" (came with the app). */
+function versionLine(version: number, byName: string | null | undefined, at: string): string {
+  if (!byName) return `Version ${version} · original policy`;
+  return `Version ${version} · ${version === 1 ? "added" : "changed"} by ${byName} on ${formatDate(at)}`;
+}
+
+type FormState = { kind: "new" } | { kind: "update"; article: KbArticle } | null;
 
 export default function KnowledgeBase() {
   const [query, setQuery] = useState("");
@@ -37,6 +61,63 @@ export default function KnowledgeBase() {
   const [error, setError] = useState<string | null>(null);
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
 
+  const [policyList, setPolicyList] = useState<PolicyList | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [toRemove, setToRemove] = useState<KbArticle | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [readerKey, setReaderKey] = useState(0);
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedArticle = searchParams.get("article");
+  const linkTick = searchParams.get("n");
+
+  const manageDepartments: PolicyDept[] = policyList?.manage_departments ?? [];
+  // HR and IT support only ever see their own team's policies.
+  const ownTeam = manageDepartments.length === 1 ? manageDepartments[0] : null;
+  const categories = useMemo(() => {
+    const byDept: Record<PolicyDept, string[]> = { IT: [], HR: [] };
+    for (const p of policyList?.policies ?? []) {
+      if (!byDept[p.dept].includes(p.category)) byDept[p.dept].push(p.category);
+    }
+    byDept.IT.sort();
+    byDept.HR.sort();
+    return byDept;
+  }, [policyList]);
+
+  function loadPolicies() {
+    apiGet<PolicyList>("/kb/articles")
+      .then((list) => {
+        setPolicyList(list);
+        setListError(null);
+      })
+      .catch((err) => {
+        // Not staff (e.g. an employee who typed the address): just the search, no list.
+        if (err instanceof ApiError && err.status === 403) return;
+        setListError(err instanceof Error ? err.message : "Couldn't load the policies");
+      });
+  }
+
+  useEffect(loadPolicies, []);
+
+  useEffect(() => {
+    if (ownTeam) setDept(ownTeam);
+  }, [ownTeam]);
+
+  useEffect(() => {
+    if (!linkedArticle) return;
+    setForm(null);
+    setSelectedArticleId(linkedArticle);
+    setReaderKey((k) => k + 1);
+  }, [linkedArticle, linkTick]);
+
+  function closeReader() {
+    setSelectedArticleId(null);
+    if (linkedArticle) setSearchParams({}, { replace: true });
+  }
+
   async function search() {
     const q = query.trim();
     if (!q) return;
@@ -44,6 +125,8 @@ export default function KnowledgeBase() {
     setError(null);
     setResults(null);
     setCompareResults(null);
+    setNotice(null);
+    closeReader(); // otherwise an open policy would hide the new results
     try {
       const deptQs = dept ? `&dept=${dept}` : "";
       if (compareMode) {
@@ -60,72 +143,240 @@ export default function KnowledgeBase() {
     }
   }
 
+  function clearSearch() {
+    setResults(null);
+    setCompareResults(null);
+  }
+
+  function openPolicy(id: string) {
+    setNotice(null);
+    setSelectedArticleId(id);
+  }
+
+  function onSaved(saved: PolicySummary, notified: boolean) {
+    const wasNew = form?.kind === "new";
+    setForm(null);
+    clearSearch();
+    loadPolicies();
+    setSelectedArticleId(saved.id);
+    setReaderKey((k) => k + 1);
+    setNotice(
+      `${wasNew ? "Added" : "Updated"} “${saved.title}”. The assistant answers from it from now on.` +
+        (notified ? " Everyone has been notified." : ""),
+    );
+  }
+
+  async function confirmRemove() {
+    if (!toRemove) return;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await apiDelete(`/kb/articles/${toRemove.id}`);
+      setNotice(`Removed “${toRemove.title}”. The assistant no longer uses it.`);
+      setToRemove(null);
+      clearSearch();
+      closeReader();
+      loadPolicies();
+    } catch (err) {
+      setRemoveError(err instanceof Error ? err.message : "The policy couldn't be removed. Please try again.");
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  const showingResults = Boolean(results || compareResults);
+
   return (
     <PageTransition routeKey="kb">
     <div>
       <DashboardHeader
         title="Company Policies"
-        subtitle="Search the same policies and guides the Assistant uses, and see exactly what it quotes."
+        subtitle={manageDepartments.length > 0
+          ? "Every policy the Assistant answers from. Add new ones and keep them up to date here."
+          : "Search the same policies and guides the Assistant uses, and see exactly what it quotes."}
       />
       <InfoBanner id="knowledge-base">
-        Search the same articles the AI assistant uses to answer questions, so you can check what it's citing or find a policy yourself.
+        {manageDepartments.length > 0
+          ? `You can add, update and remove ${manageDepartments.join(" and ")} policies. The assistant uses every change straight away.`
+          : "Search the same articles the AI assistant uses to answer questions, so you can check what it's citing or find a policy yourself."}
       </InfoBanner>
 
-      <Panel style={{ padding: "var(--space-5)", marginBottom: "var(--space-5)" }}>
-        <div style={{ display: "flex", gap: "var(--space-3)", alignItems: "flex-end", flexWrap: "wrap" }}>
-          <div style={{ flex: 1, minWidth: 240 }}>
-            <TextField
-              label="Search query"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && search()}
-              placeholder="e.g. VPN error 619, parental leave policy"
-            />
-          </div>
-          <label style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
-            Department
-            <select
-              value={dept}
-              onChange={(e) => setDept(e.target.value)}
-              style={{ display: "block", marginTop: 4, padding: "var(--space-3)", borderRadius: "var(--radius-md)", background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}
-            >
-              <option value="">Any</option>
-              <option value="IT">IT</option>
-              <option value="HR">HR</option>
-            </select>
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.8125rem", color: "var(--text-secondary)", paddingBottom: 10 }}>
-            <input type="checkbox" checked={compareMode} onChange={(e) => setCompareMode(e.target.checked)} />
-            Compare search strategies
-            <InfoTooltip text="See how 3 different search approaches rank the same query, side by side." />
-          </label>
-          <Button variant="primary" onClick={search} disabled={loading || !query.trim()} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Search size={14} /> Search
-          </Button>
-        </div>
-      </Panel>
+      <div role="status" aria-live="polite">
+        {notice && (
+          <Panel style={{ padding: "var(--space-4) var(--space-5)", marginBottom: "var(--space-5)", borderLeft: "4px solid var(--success)" }}>
+            <p style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 600 }}>{notice}</p>
+          </Panel>
+        )}
+      </div>
 
-      {error && <Panel style={{ padding: "var(--space-5)", color: "var(--danger)", marginBottom: "var(--space-5)" }}>{error}</Panel>}
-
-      {selectedArticleId && (
-        <ArticleReader articleId={selectedArticleId} onClose={() => setSelectedArticleId(null)} />
-      )}
-
-      {!selectedArticleId && results && (
-        <ResultsList title="Results" results={results} onSelect={setSelectedArticleId} />
-      )}
-
-      {!selectedArticleId && compareResults && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: "var(--space-4)" }}>
-          {STRATEGIES.map((s) => (
-            <div key={s}>
-              <ResultsList title={formatStrategyName(s)} results={compareResults[s] ?? []} onSelect={setSelectedArticleId} compact />
+      {form ? (
+        <PolicyForm
+          key={form.kind === "update" ? form.article.id : "new"}
+          departments={manageDepartments}
+          categories={categories}
+          article={form.kind === "update" ? form.article : undefined}
+          onSaved={onSaved}
+          onCancel={() => setForm(null)}
+        />
+      ) : (
+        <>
+          {manageDepartments.length > 0 && (
+            <div style={{ marginBottom: "var(--space-5)" }}>
+              <Button
+                onClick={() => { setNotice(null); setForm({ kind: "new" }); }}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <Plus size={16} aria-hidden="true" /> Add a policy
+              </Button>
             </div>
-          ))}
-        </div>
+          )}
+
+          <Panel style={{ padding: "var(--space-5)", marginBottom: "var(--space-5)" }}>
+            <div style={{ display: "flex", gap: "var(--space-3)", alignItems: "flex-end", flexWrap: "wrap" }}>
+              <div style={{ flex: 1, minWidth: 240 }}>
+                <TextField
+                  label="Search query"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && search()}
+                  placeholder={ownTeam === "IT" ? "e.g. VPN error 619, printer offline" : ownTeam === "HR" ? "e.g. parental leave, travel reimbursement" : "e.g. VPN error 619, parental leave policy"}
+                />
+              </div>
+              {!ownTeam && <label style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                Department
+                <select
+                  value={dept}
+                  onChange={(e) => setDept(e.target.value)}
+                  style={{ display: "block", marginTop: 4, padding: "var(--space-3)", borderRadius: "var(--radius-md)", background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}
+                >
+                  <option value="">Any</option>
+                  <option value="IT">IT</option>
+                  <option value="HR">HR</option>
+                </select>
+              </label>}
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.8125rem", color: "var(--text-secondary)", paddingBottom: 10 }}>
+                <input type="checkbox" checked={compareMode} onChange={(e) => setCompareMode(e.target.checked)} />
+                Compare search strategies
+                <InfoTooltip text="See how 3 different search approaches rank the same query, side by side." />
+              </label>
+              <Button variant="primary" onClick={search} disabled={loading || !query.trim()} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Search size={14} /> Search
+              </Button>
+            </div>
+          </Panel>
+
+          {error && <Panel style={{ padding: "var(--space-5)", color: "var(--danger)", marginBottom: "var(--space-5)" }}>{error}</Panel>}
+
+          {selectedArticleId && (
+            <ArticleReader
+              key={`${selectedArticleId}-${readerKey}`}
+              articleId={selectedArticleId}
+              backLabel={showingResults ? "← Back to results" : "← Back to all policies"}
+              onClose={closeReader}
+              isStaff={policyList !== null}
+              canManage={(d) => manageDepartments.includes(d as PolicyDept)}
+              onUpdate={(article) => { setNotice(null); setForm({ kind: "update", article }); }}
+              onRemove={(article) => { setRemoveError(null); setToRemove(article); }}
+            />
+          )}
+
+          {!selectedArticleId && showingResults && policyList && (
+            <div style={{ marginBottom: "var(--space-3)" }}>
+              <Button variant="ghost" onClick={clearSearch}>← Back to all policies</Button>
+            </div>
+          )}
+
+          {!selectedArticleId && results && (
+            <ResultsList title="Results" results={results} onSelect={openPolicy} />
+          )}
+
+          {!selectedArticleId && compareResults && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: "var(--space-4)" }}>
+              {STRATEGIES.map((s) => (
+                <div key={s}>
+                  <ResultsList title={formatStrategyName(s)} results={compareResults[s] ?? []} onSelect={openPolicy} compact />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!selectedArticleId && !showingResults && policyList && (
+            <AllPolicies policies={policyList.policies} dept={dept} onSelect={openPolicy} />
+          )}
+          {!selectedArticleId && !showingResults && listError && !policyList && (
+            <p role="alert" style={{ color: "var(--danger)", fontSize: "0.875rem" }}>{listError}</p>
+          )}
+        </>
+      )}
+
+      {toRemove && (
+        <ConfirmModal
+          title={`Remove “${toRemove.title}”?`}
+          description={
+            <>
+              The assistant stops using this {toRemove.dept} policy straight away and it disappears from this page.
+              It is kept, with its earlier versions, in case it is needed again.
+            </>
+          }
+          extraContent={removeError ? <p role="alert" style={{ color: "var(--danger)", fontWeight: 600, fontSize: "0.875rem", margin: 0 }}>{removeError}</p> : undefined}
+          confirmLabel="Remove policy"
+          confirmVariant="danger"
+          busy={removing}
+          onConfirm={confirmRemove}
+          onCancel={() => setToRemove(null)}
+        />
       )}
     </div>
     </PageTransition>
+  );
+}
+
+function AllPolicies({ policies, dept, onSelect }: { policies: PolicySummary[]; dept: string; onSelect: (id: string) => void }) {
+  const [showAll, setShowAll] = useState(false);
+  const shown = dept ? policies.filter((p) => p.dept === dept) : policies;
+  const visible = showAll ? shown : shown.slice(0, LIST_PAGE_SIZE);
+
+  return (
+    <section aria-labelledby="all-policies-heading">
+      <h2 id="all-policies-heading" style={{ fontSize: "0.8125rem", textTransform: "uppercase", color: "var(--text-muted)", marginBottom: "var(--space-1)" }}>
+        All {dept ? `${dept} ` : ""}policies ({shown.length})
+      </h2>
+      <p style={{ ...hintStyle, marginBottom: "var(--space-3)" }}>Most recently changed first. Open one to read it.</p>
+      {shown.length === 0 ? (
+        <p style={hintStyle}>No policies yet.</p>
+      ) : (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-2)" }}>
+          {visible.map((p) => (
+            <li key={p.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(p.id)}
+                className={`glass-panel ${hover.liftOnHover}`}
+                style={{
+                  width: "100%", textAlign: "left", cursor: "pointer", font: "inherit", color: "var(--text-primary)",
+                  padding: "var(--space-3) var(--space-5)", display: "flex", justifyContent: "space-between",
+                  alignItems: "center", gap: "var(--space-3)", flexWrap: "wrap", minHeight: 44,
+                }}
+              >
+                <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                  <strong style={{ fontSize: "0.9375rem" }}>{p.title}</strong>
+                  <span style={hintStyle}>{versionLine(p.version, p.updated_by_name, p.updated_at)}</span>
+                </span>
+                <span style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+                  <Badge label={p.dept} tone={p.dept === "IT" ? "info" : "success"} />
+                  <Badge label={p.category} tone="neutral" />
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!showAll && shown.length > LIST_PAGE_SIZE && (
+        <div style={{ marginTop: "var(--space-3)" }}>
+          <Button variant="ghost" onClick={() => setShowAll(true)}>Show all {shown.length} policies</Button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -164,7 +415,17 @@ function ResultsList({
   );
 }
 
-function ArticleReader({ articleId, onClose }: { articleId: string; onClose: () => void }) {
+function ArticleReader({
+  articleId, backLabel, onClose, isStaff, canManage, onUpdate, onRemove,
+}: {
+  articleId: string;
+  backLabel: string;
+  onClose: () => void;
+  isStaff: boolean;
+  canManage: (dept: string) => boolean;
+  onUpdate: (article: KbArticle) => void;
+  onRemove: (article: KbArticle) => void;
+}) {
   const [detail, setDetail] = useState<KbArticleDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -175,31 +436,83 @@ function ArticleReader({ articleId, onClose }: { articleId: string; onClose: () 
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load article"));
   }, [articleId]);
 
+  const article = detail?.article;
+  const editable = article ? canManage(article.dept) : false;
+
   return (
     <Panel style={{ padding: "var(--space-5)" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "var(--space-4)" }}>
-        <h2 style={{ fontSize: "1.125rem" }}>{detail?.article.title ?? "Loading..."}</h2>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap", marginBottom: "var(--space-4)" }}>
+        <h2 style={{ fontSize: "1.125rem" }}>{article?.title ?? (error ? "Policy not available" : "Loading...")}</h2>
         <button onClick={onClose} style={{ background: "none", border: "1px solid var(--border-strong)", borderRadius: "var(--radius-md)", color: "var(--text-primary)", cursor: "pointer", fontSize: "0.875rem", fontWeight: 600, minHeight: 44, padding: "0 var(--space-4)" }}>
-          ← Back to results
+          {backLabel}
         </button>
       </div>
-      {error && <p style={{ color: "var(--danger)", fontSize: "0.8125rem" }}>{error}</p>}
-      {detail && (
+      {error && <p style={{ color: "var(--danger)", fontSize: "0.8125rem" }}>{error === "Article not found" ? "This policy has been removed or doesn't exist." : error}</p>}
+      {article && (
         <>
-          <div style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)" }}>
-            <Badge label={detail.article.dept} tone={detail.article.dept === "IT" ? "info" : "success"} />
-            <Badge label={detail.article.category} tone="neutral" />
-            {detail.article.error_codes && detail.article.error_codes.length > 0 && (
-              <Badge label={detail.article.error_codes.join(", ")} tone="warning" />
+          <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap", marginBottom: "var(--space-4)" }}>
+            <Badge label={article.dept} tone={article.dept === "IT" ? "info" : "success"} />
+            <Badge label={article.category} tone="neutral" />
+            {article.error_codes && article.error_codes.length > 0 && (
+              <Badge label={article.error_codes.join(", ")} tone="warning" />
             )}
           </div>
-          <div style={{ fontSize: "0.875rem", lineHeight: 1.7, whiteSpace: "pre-wrap" }}>{detail.article.body}</div>
+          {editable && (
+            <div style={{ display: "flex", gap: "var(--space-3)", flexWrap: "wrap", marginBottom: "var(--space-4)" }}>
+              <Button onClick={() => onUpdate(article)} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Pencil size={16} aria-hidden="true" /> Update policy
+              </Button>
+              <Button variant="ghost" onClick={() => onRemove(article)} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Trash2 size={16} aria-hidden="true" /> Remove
+              </Button>
+            </div>
+          )}
+          <div style={{ fontSize: "0.875rem", lineHeight: 1.7, whiteSpace: "pre-wrap" }}>{article.body}</div>
           <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", marginTop: "var(--space-4)" }}>
-            Source: {detail.article.source_name} · v{detail.article.version} · updated{" "}
-            {new Date(detail.article.updated_at).toLocaleDateString()}
+            Source: {article.source_name} · {versionLine(article.version, article.updated_by_name, article.updated_at)}
           </p>
+          {isStaff && article.version > 1 && <EarlierVersions articleId={article.id} currentTitle={article.title} />}
         </>
       )}
     </Panel>
+  );
+}
+
+/** Earlier versions of a policy, loaded the first time the section is opened. */
+function EarlierVersions({ articleId, currentTitle }: { articleId: string; currentTitle: string }) {
+  const [versions, setVersions] = useState<PolicyVersion[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function load() {
+    if (versions || error) return;
+    apiGet<{ versions: PolicyVersion[] }>(`/kb/articles/${articleId}/versions`)
+      .then((res) => setVersions(res.versions))
+      .catch((err) => setError(err instanceof Error ? err.message : "Couldn't load earlier versions"));
+  }
+
+  return (
+    <details onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && load()} style={{ marginTop: "var(--space-4)" }}>
+      <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: "0.9375rem", minHeight: 44, display: "flex", alignItems: "center" }}>
+        Earlier versions
+      </summary>
+      {!versions && !error && <p style={hintStyle}>Loading…</p>}
+      {error && <p role="alert" style={{ color: "var(--danger)", fontSize: "0.875rem" }}>{error}</p>}
+      {versions && versions.length === 0 && <p style={hintStyle}>No earlier versions.</p>}
+      {versions && versions.length > 0 && (
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-2)" }}>
+          {versions.map((v) => (
+            <li key={v.version}>
+              <details style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", padding: "var(--space-2) var(--space-4)" }}>
+                <summary style={{ cursor: "pointer", fontSize: "0.875rem", minHeight: 40, display: "flex", alignItems: "center" }}>
+                  {versionLine(v.version, v.written_by_name, v.written_at)}
+                  {v.title !== currentTitle ? ` · was called “${v.title}”` : ""}
+                </summary>
+                <div style={{ fontSize: "0.875rem", lineHeight: 1.7, whiteSpace: "pre-wrap", paddingTop: "var(--space-2)" }}>{v.body}</div>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }

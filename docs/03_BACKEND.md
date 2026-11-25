@@ -120,7 +120,7 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 |--------|------|--------------------|---------|----------|
 | GET | `/api/health` | public | — | `{status, service, mock_mode, database, pgvector}` |
 | GET | `/metrics` | public (Prometheus) | — | text exposition format |
-| POST | `/api/auth/login` | public | `{email, password}` | `{access_token, token_type, user}` |
+| POST | `/api/auth/login` | public; throttled (`app/login_guard.py`) | `{email, password}` | `{access_token, token_type, user}`; 401 wrong email or password (same answer and timing either way); 429 + `Retry-After` after too many failures for the account (5 / 15 min) or the computer (20 / 15 min) |
 | POST | `/api/auth/logout` | any | — | `{success}` |
 | GET | `/api/auth/me` | any | — | `{id, name, email, role, department, title, manager_id}` |
 | POST | `/api/chat/stream` | any | `{message, conversation_id?}` | SSE event stream (`docs/01_ARCHITECTURE.md`) |
@@ -134,9 +134,15 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/tickets` | employee: own; it_support: IT/General + assigned + own; hr: HR + assigned + own; admin: all | `?status=&category=&scope=` (`mine`/`own`/`unassigned`/`asked`/`overdue`) | list of tickets |
 | GET | `/api/tickets/{id}` | same visibility as the list | — | `{ticket, events}` |
 | PATCH | `/api/tickets/{id}` | it_support/hr for their own team's tickets (or assigned to them); admin any | `{status?, priority?, assignee_id?, note?}` | updated `{ticket, events}` |
-| GET | `/api/kb/search` | any | `?q=&dept=&strategy=&top_k=` | `{query, strategy, results}` |
-| GET | `/api/kb/compare` | any | `?q=&dept=` | `{query, strategies: {name: results}}` |
-| GET | `/api/kb/articles/{id}` | any | — | `{article, chunks}` |
+| GET | `/api/kb/search` | any; HR and IT support only their own dept (other dept → 403) | `?q=&dept=&strategy=&top_k=` | `{query, strategy, results}` |
+| GET | `/api/kb/compare` | any; same dept rule as search | `?q=&dept=` | `{query, strategies: {name: results}}` |
+| GET | `/api/kb/articles/{id}` | any; HR only HR policies, IT support only IT | — | `{article, chunks}`; `article.updated_by_name`; 404 for a removed policy or the other team's |
+| GET | `/api/kb/articles` | hr/it_support/admin | — | `{policies: [...], manage_departments}` the policies you may see (HR: HR, IT support: IT, admin: all; not removed), newest change first; `manage_departments`: HR → `["HR"]`, IT support → `["IT"]`, admin → both |
+| POST | `/api/kb/articles` | hr (HR), it_support (IT), admin (both) | `{dept, title, category, body, source_name?, notify_everyone}` | new policy (201); chunked + embedded straight away; 409 if the title exists in that dept |
+| PUT | `/api/kb/articles/{id}` | the policy's team, or admin | `{mode: "append"\|"replace", text, title?, category?, source_name?, notify_everyone}` | updated policy; `append` adds the text under "## Update (date)"; the old version is saved |
+| DELETE | `/api/kb/articles/{id}` | the policy's team, or admin | — | `{id, removed}`: hidden from the page and the assistant, kept in the DB |
+| GET | `/api/kb/articles/{id}/versions` | hr (HR) / it_support (IT) / admin | — | `{versions: [...]}` earlier versions, newest first |
+| POST | `/api/kb/extract-text` | hr/it_support/admin | multipart `file` (PDF, .docx, .txt, .md; ≤ 10 MB) | `{text, file_name, suggested_title}`; nothing is stored (413 too big, 415 wrong type, 422 no readable text) |
 | GET | `/api/analytics/kpis` | hr/admin | — | run/feedback/ticket/approval KPIs |
 | GET | `/api/analytics/timeseries` | hr/admin | `?days=` | daily run/rating series |
 | GET | `/api/analytics/departments` | hr/admin | — | per-route (IT/HR) breakdown |
@@ -158,6 +164,11 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | PATCH | `/api/hr/leave-requests/{id}/decide` | hr/admin | `{decision}` | `{id, status}` — approving increments the matching `leave_balances.used_days` |
 | GET | `/api/agents/runs` | admin | `?limit=` | recent `agent_runs` across every user, with requester name |
 | GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` | real `audit_log` rows, most recent first |
+| GET | `/api/admin/users` | admin | `?q=&role=&state=active\|deactivated\|all` | `{people: [...], departments}`; each person has `first_sign_in_pending` (still on a temporary password) |
+| POST | `/api/admin/users` | admin | `{name, email, role, department, title?, personal_email?}` | `{person, temporary_password, expires_at}` (201): password shown once, works 7 days, must be changed at first sign-in; standard leave balances created; 409 email taken |
+| PATCH | `/api/admin/users/{id}` | admin (not your own role) | any of `{name, email, role, department, title, personal_email}` | `{person, released}`; a role change puts open tickets / HR cases the new role can't work back in the queue |
+| POST | `/api/admin/users/{id}/deactivate` | admin (not yourself; never the last active admin) | — | `{person, released}`: signed out at once, open tickets and HR cases back in the team queue |
+| POST | `/api/admin/users/{id}/reactivate` | admin | — | `{person}` |
 | GET | `/api/admin/audit-log/actions` | admin | — | distinct `action` values seen so far |
 | POST | `/api/auth/change-password` | any (also the limited session after a temporary password) | `{current_password, new_password}` | new full `{access_token, token_type, user}` |
 | POST | `/api/approvals/{id}/undo` | the approver or admin, within 5 s of deciding | — | approval back to pending |

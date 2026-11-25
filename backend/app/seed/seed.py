@@ -158,7 +158,8 @@ def refresh_knowledge() -> None:
     """`poetry run refresh-kb`: brings the stored knowledge articles in line with
     seed/generators/knowledge.py after an article's text was edited. Only articles whose body
     changed (matched by department + title) are rewritten and re-chunked/re-embedded; their ids,
-    and everything else in the database, stay as they are. Safe to run any time."""
+    and everything else in the database, stay as they are. Policies added, updated or removed on
+    the Company Policies page are never touched. Safe to run any time."""
     it_list, hr_list = it_articles(), hr_articles()
     wanted = {("IT", a["title"]): a for a in it_list} | {("HR", a["title"]): a for a in hr_list}
     with psycopg.connect(_dsn(), autocommit=False) as conn:
@@ -166,7 +167,7 @@ def refresh_knowledge() -> None:
 
         register_vector(conn)
         with conn.cursor() as cur:
-            cur.execute("SELECT id, dept, title, body FROM knowledge_articles")
+            cur.execute("SELECT id, dept, title, body FROM knowledge_articles WHERE NOT changed_in_app")
             stored = cur.fetchall()
         changed = [(str(aid), wanted[(dept, title)]) for aid, dept, title, body in stored
                    if (dept, title) in wanted and wanted[(dept, title)]["body"] != body]

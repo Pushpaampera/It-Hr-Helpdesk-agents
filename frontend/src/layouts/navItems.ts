@@ -3,7 +3,7 @@
  * Audit Log, all admin-only). */
 import {
   BarChart3, BookOpen, Brain, CheckSquare, ClipboardCheck, DollarSign, HeartHandshake, KeyRound,
-  LayoutDashboard, LockKeyhole, MessageCircle, MessageCircleHeart, Radar, ScrollText, Ticket,
+  LayoutDashboard, LockKeyhole, MessageCircle, MessageCircleHeart, Radar, ScrollText, Ticket, Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -19,8 +19,9 @@ export type NavItem = {
 
 const ALL_ROLES: Role[] = ["employee", "it_support", "hr", "admin"];
 
-// IT support: their IT ticket work (Overview + Tickets), plus the assistant and Talk to HR for
-// their own leave / pay / policy questions, like any employee. No approvals or admin pages.
+// IT support: their IT ticket work (Overview + Tickets), Company Policies (they manage the IT
+// ones), plus the assistant and Talk to HR for their own leave / pay / policy questions, like any
+// employee. No approvals or admin pages.
 export const NAV_ITEMS: NavItem[] = [
   { label: "Overview", path: "/app/overview", icon: LayoutDashboard, roles: ALL_ROLES, implemented: true },
   { label: "Ask the Assistant", path: "/app/assistant", icon: MessageCircle, roles: ALL_ROLES, implemented: true },
@@ -31,11 +32,12 @@ export const NAV_ITEMS: NavItem[] = [
   // support. HR handle these cases in "Private Cases"; admins don't use it.
   { label: "Talk to HR", path: "/app/hr-support", icon: MessageCircleHeart, roles: ["employee", "it_support"], implemented: true },
   // System-access requests are decided by an admin.
+  { label: "People", path: "/app/people", icon: Users, roles: ["admin"], implemented: true },
   { label: "Approvals", path: "/app/approvals", icon: CheckSquare, roles: ["admin"], implemented: true },
   { label: "HR Dashboard", path: "/app/hr-insights", icon: HeartHandshake, roles: ["hr"], implemented: true },
   // Confidential cases: HR only. Deliberately NOT admin or IT support.
   { label: "Private Cases", path: "/app/hr-cases", icon: LockKeyhole, roles: ["hr"], implemented: true },
-  { label: "Company Policies", path: "/app/kb", icon: BookOpen, roles: ["hr", "admin"], implemented: true },
+  { label: "Company Policies", path: "/app/kb", icon: BookOpen, roles: ["hr", "it_support", "admin"], implemented: true },
   // AI vs staff, tickets, ratings, AI cost; CSV / Excel download. HR see HR data only (backend-enforced).
   { label: "Reports", path: "/app/reports", icon: BarChart3, roles: ["hr", "admin"], implemented: true },
   { label: "Control Room", path: "/app/control-room", icon: Radar, roles: ["admin"], implemented: true },

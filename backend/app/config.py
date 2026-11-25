@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     DATABASE_URL: str = ""
-    JWT_SECRET: str = "dev-insecure-secret-change-me"
+    JWT_SECRET: str = "dev-insecure-secret-change-me"  # = DEV_JWT_SECRET; refused when APP_ENV=production
     JWT_EXPIRE_MINUTES: int = 480
     FRONTEND_ORIGIN: str = "http://localhost:5173"
     LLM_MOCK_MODE: bool = False
@@ -33,6 +33,16 @@ class Settings(BaseSettings):
     LANGFUSE_SECRET_KEY: str = ""
 
     APP_PORT: int = 8000
+    # Set to "production" on the company server: the app then refuses to start without a strong
+    # JWT_SECRET, hides the API docs (/docs) and tells browsers to use HTTPS only. Any other
+    # value (the default) is development, which behaves exactly as before.
+    APP_ENV: str = "development"
+
+    # Sign-in throttling (app/login_guard.py): this many wrong passwords within the window block
+    # further tries for that account / from that computer until the window has passed.
+    LOGIN_MAX_FAILURES_PER_ACCOUNT: int = 5
+    LOGIN_MAX_FAILURES_PER_IP: int = 20
+    LOGIN_WINDOW_MINUTES: int = 15
 
     # Direct HR contact shown to employees for confidential matters (complaints, conflicts,
     # personal issues). Not secrets. HR_CONTACT_PHONE is optional: leave it empty to hide it.
@@ -59,3 +69,22 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+DEV_JWT_SECRET = "dev-insecure-secret-change-me"
+MIN_JWT_SECRET_LENGTH = 32
+
+
+def is_production(settings: Settings) -> bool:
+    return settings.APP_ENV.strip().lower() == "production"
+
+
+def production_setting_problem(settings: Settings) -> str | None:
+    """Why the app must not start in production with these settings, or None if it may. Anyone
+    who knows the signing secret can sign themselves in as any user, admin included."""
+    secret = settings.JWT_SECRET.strip()
+    if not secret or secret == DEV_JWT_SECRET:
+        return "JWT_SECRET is not set in .env (it is still the development default)."
+    if len(secret) < MIN_JWT_SECRET_LENGTH:
+        return f"JWT_SECRET in .env is too short: use at least {MIN_JWT_SECRET_LENGTH} random characters."
+    return None

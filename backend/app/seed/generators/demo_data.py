@@ -43,6 +43,7 @@ ACTIVITY_TABLES = [
     "password_resets", "company_accounts", "leave_drafts", "bandit_rewards", "bandit_decisions", "feedback", "agent_events", "messages", "ticket_consults",
     "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
     "leave_requests", "hr_case_messages", "hr_cases", "notifications", "audit_log", "payslips", "leave_balances",
+    "login_attempts",  # so nobody stays locked out of sign-in after a reset
 ]
 
 # (annual, sick, casual) days already used this year

@@ -6,7 +6,56 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
-## RESUME HERE (2026-11-23, later): Reports page built, NOT yet committed
+## RESUME HERE (2026-11-25, evening): People page (user administration) built, NOT yet committed
+- **New**: admin-only People page (`/app/people`, `backend/app/routers/users.py`): add people
+  (7-day temporary password shown once; standard leave balances), edit details and role,
+  deactivate / reactivate (open tickets and HR cases go back to the queue). No migration.
+- **Not yet committed**: new `routers/users.py`, `tests/test_users.py`, `pages/dashboard/People.tsx`,
+  `components/people/PersonForm.tsx`; edited `main.py`, `routes.tsx`, `navItems.ts`, `api/types.ts`,
+  `PasswordResets.tsx` and the docs. (Plus the blocks below, if not committed yet.)
+- **Tests**: `test_users.py` 8 passed; 50 passed with the related files (`--noconftest`).
+  Full 292-test suite not run (it resets demo data).
+- **Next**: Request Hub gap #3, attachments on tickets (operator to confirm).
+
+## 2026-11-25 (evening): sign-in security added, NOT yet committed
+- **New**: sign-in throttling (5 wrong passwords per account / 20 per computer in 15 minutes),
+  same answer time for unknown emails, security headers, production mode (`APP_ENV=production`:
+  refuses a weak `JWT_SECRET`, hides /docs, HTTPS only). Details: `docs/07_CHANGELOG.md`.
+- **Migration 0014 is applied to the dev DB** (dump first in `backups/`).
+- **Not yet committed**: new `app/login_guard.py`, `migrations/0014_login_attempts.sql`,
+  `tests/test_login_security.py`; edited `routers/auth.py`, `main.py`, `config.py`,
+  `seed/generators/demo_data.py`, `.env.example` and the docs. (Plus everything in the block
+  below, if not committed yet.)
+- **Tests**: 110 passed across the security, sign-in, policies, reports, retrieval and health
+  files (`--noconftest`). Full 284-test suite not run (it resets demo data).
+- **Open**: hide the sign-in page's "Quick sign-in" demo buttons + demo password in production
+  (flagged, not changed). Next planned: User administration (#2).
+- **Next step**: operator review + commit.
+
+## 2026-11-25 (later): Company Policies management built, NOT yet committed
+- **New**: HR and IT support add, update and remove their own policies on Company Policies
+  (`/app/kb`, `backend/app/routers/policies.py`); admin manages both; employees unchanged.
+  Upload a PDF / Word / .txt / .md file or type the text; update by adding to it or replacing it;
+  earlier versions kept; removing hides it (kept in the DB); optional bell notification to
+  everyone; the assistant uses a change on the next question. Details: `docs/07_CHANGELOG.md`.
+- **Later the same day**: each team now sees only its own policies (IT support: IT only, HR:
+  HR only, admin both), enforced on the server; also a search closes an open policy.
+- **Migration 0013 is applied to the dev DB** (dump first in `backups/`).
+- **Not yet committed** (the operator commits manually): new `routers/policies.py`,
+  `migrations/0013_policy_management.sql`, `tests/test_policies.py`,
+  `components/policies/PolicyForm.tsx`; edited `main.py`, `routers/kb.py`, `rag/retriever.py`,
+  `seed/seed.py`, `pyproject.toml`, `poetry.lock`, `KnowledgeBase.tsx`, `navItems.ts`,
+  `api/client.ts`, `api/types.ts` and the docs (+ `CONVERSATIONS.md`).
+- **Tests**: `test_policies.py` 17 passed + `test_retrieval.py` 4 passed (`--noconftest`).
+  The full 272-test suite has not been run (it resets the demo data); run it when that's OK.
+- **Still open**: 30-real-question answer-quality pass (from 2026-11-04).
+- **Next step**: operator review + commit; then ask what's next.
+
+## 2026-11-25
+- Everything was committed (`git status` clean at `988ada7`, "implemented a reports feature").
+  The "NOT yet committed" note in the 2026-11-23 entry below is out of date.
+
+## 2026-11-23, later: Reports page built (committed 2026-11-25 check: in `988ada7`)
 - **New**: Reports for HR + admin (`/app/reports`, `backend/app/routers/reports.py`): AI-solved
   vs needed a person, AI-solved rate, open/overdue tickets, average rating, AI cost per month,
   tickets by team/status/priority/category, CSV + Excel download (formula-injection safe). HR see

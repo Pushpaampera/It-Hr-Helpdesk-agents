@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from starlette.responses import Response
 
-from app.config import get_settings
+from app.config import get_settings, is_production, production_setting_problem
 from app.db import check_db_connection
 from app.routers import (
     admin,
@@ -24,13 +24,25 @@ from app.routers import (
     it_accounts,
     kb,
     notifications,
+    policies,
     reports,
     tickets,
+    users,
 )
 
 settings = get_settings()
+PRODUCTION = is_production(settings)
 
-app = FastAPI(title="Ampera Helpdesk API", version="0.1.0")
+if PRODUCTION and (problem := production_setting_problem(settings)):
+    raise RuntimeError(f"Not starting in production: {problem}")
+
+# In production the interactive API docs are switched off: they map every endpoint for anyone.
+app = FastAPI(
+    title="Ampera Helpdesk API", version="0.1.0",
+    docs_url=None if PRODUCTION else "/docs",
+    redoc_url=None if PRODUCTION else "/redoc",
+    openapi_url=None if PRODUCTION else "/openapi.json",
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -58,6 +70,31 @@ async def prometheus_middleware(request: Request, call_next):
     return response
 
 
+# The API docs pages load their own scripts, so they can't have the strict content policy.
+API_DOCS_PATHS = ("/docs", "/docs/oauth2-redirect", "/redoc")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Browser safety headers on every response: no embedding in other sites, no guessing of
+    file types, no referrer, no camera/microphone/location from API pages, nothing loaded by an
+    API response, and nothing private kept in caches. HTTPS-only (HSTS) in production. A header
+    a route sets itself (e.g. the live event stream's Cache-Control) is left as it is."""
+    response = await call_next(request)
+    headers = response.headers
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path not in API_DOCS_PATHS:
+        headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    if request.url.path.startswith("/api/"):
+        headers.setdefault("Cache-Control", "no-store")
+    if PRODUCTION:
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+
 app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(approvals.router)
@@ -65,6 +102,7 @@ app.include_router(feedback.router)
 app.include_router(conversations.router)
 app.include_router(tickets.router)
 app.include_router(kb.router)
+app.include_router(policies.router)
 app.include_router(analytics.router)
 app.include_router(agents.router)
 app.include_router(bandit.router)
@@ -76,6 +114,7 @@ app.include_router(hr_cases.router)
 app.include_router(notifications.router)
 app.include_router(it_accounts.router)
 app.include_router(reports.router)
+app.include_router(users.router)
 
 
 @app.get("/metrics")

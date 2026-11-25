@@ -1,7 +1,7 @@
 # HANDOFF.md — what the project is right now
 
-**Last updated: 2026-11-23** (checked against the code at commit `0a9af2e`; Reports page added
-the same day, see `docs/07_CHANGELOG.md`).
+**Last updated: 2026-11-25** (Company Policies management added, not yet committed; see
+`docs/07_CHANGELOG.md`. Before that, checked against the code at `0a9af2e` + Reports `988ada7`).
 
 This file is the **current-state snapshot**: what exists today, who can do what, how to run it.
 It is rewritten, not appended to, whenever something it describes changes.
@@ -28,9 +28,9 @@ There is **no manager role** any more (replaced by IT support on 2026-11-19, mig
 | Role | Sidebar pages | What they do |
 |------|---------------|--------------|
 | employee | Overview, Ask the Assistant, Tickets, Talk to HR | Ask questions, request leave / access / payslips / password help, follow their tickets, raise private HR cases |
-| it_support | Overview, Ask the Assistant, Tickets, Password Resets, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; also use the assistant for their own needs |
-| hr | Overview, Ask the Assistant, Tickets, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), HR-only reports + CSV/Excel |
-| admin | Overview, Ask the Assistant, Tickets, Password Resets, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Decide access requests, answer IT/HR questions on tickets, watch agents live, run evaluations, reports for every team, see costs and the audit log |
+| it_support | Overview, Ask the Assistant, Tickets, Password Resets, Company Policies, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; add / update / remove IT policies; also use the assistant for their own needs |
+| hr | Overview, Ask the Assistant, Tickets, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), add / update / remove HR policies, HR-only reports + CSV/Excel |
+| admin | Overview, Ask the Assistant, Tickets, Password Resets, People, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Add / edit / deactivate people, decide access requests, answer IT/HR questions on tickets, manage IT and HR policies, watch agents live, run evaluations, reports for every team, see costs and the audit log |
 
 Source of truth: `frontend/src/layouts/navItems.ts` (sidebar) and `backend/app/deps.py` +
 each router's `require_roles(...)` (real enforcement).
@@ -84,13 +84,25 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
   access decisions, reset codes). Email is off when `SMTP_HOST` is empty.
 - **Accessibility**: one browser-wide setting (text size, high contrast, easy-to-read font, extra
   spacing, stop animations), Light / Dark / Match my device. Dark is black/grey/white only.
-- **Sessions**: each browser tab keeps its own sign-in (sessionStorage), so you can be Emma in one
-  tab and Hannah in another.
+- **Sessions**: one sign-in per browser (localStorage), shared by every tab. Signing in, switching
+  account or signing out in one tab reloads the others, so all tabs are always the same person. To
+  try two roles side by side, use a second browser or a private window.
 - **Reports** (HR + admin, `/app/reports`, `routers/reports.py`): AI-solved vs needed a person,
   AI-solved rate, open/overdue tickets, average rating, AI cost per month, tickets by team /
   status / priority / category; 30/90/180/365-day periods; admin can filter by team, HR always
   see HR data only (enforced in the backend). Download CSV / Excel (formula-injection safe).
   Read-only. Private HR cases are never included.
+- **People** (admin, `/app/people`, `routers/users.py`): add a person (temporary password shown
+  once, works 7 days, changed at first sign-in; standard leave balances), edit details and role,
+  deactivate (signed out at once; open tickets and HR cases back to the team queue) or
+  reactivate. Nobody is deleted. An admin can't change their own role or deactivate themselves.
+- **Company Policies** (HR, IT support, admin, `/app/kb`, `routers/policies.py`): HR see and
+  manage only HR policies, IT support only IT policies, admin both (enforced in the backend: the
+  other team's policies can't be listed, opened or searched). Add a policy by typing it or uploading a PDF / Word .docx / .txt / .md file
+  (the text is shown for checking before Save); update by adding to it (dated "Update" section)
+  or replacing it; remove (hidden, kept). Earlier versions are kept. The assistant uses a change
+  on the very next question. Optional "Let everyone know" bell notification. `refresh-kb` never
+  overwrites a policy changed here.
 - **Admin tools**: Control Room (live agent feed), Reinforcement Lab, Evaluation (70 golden
   questions), Costs, Audit Log.
 - **Removed on purpose**: the manager role, the Team page and `/api/team` (2026-11-20), the 3D
@@ -101,11 +113,11 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
 ```bash
 cd backend
 poetry install
-poetry run migrate        # applies backend/migrations/*.sql in order (now 0001-0012)
+poetry run migrate        # applies backend/migrations/*.sql in order (now 0001-0014)
 poetry run reset-demo     # restore the small demo data set (do this before a demo)
 poetry run refresh-kb     # re-embed only help articles whose text changed
 poetry run dev            # backend on APP_PORT (default 8000)
-poetry run pytest -q      # 255 tests (see warning below); reports only, no reset:
+poetry run pytest -q      # 292 tests (see warning below); reports only, no reset:
                           #   poetry run pytest tests/test_reports.py -q --noconftest
 poetry run eval           # 70-question golden-set evaluation
 
@@ -121,6 +133,10 @@ npx tsc -b --noEmit && npm run build
   Tests always use mock mode and never send real email.
 - `.env` at the repo root holds secrets and DB settings. The operator fills it in; never read it
   into chat or docs.
+- **Sign-in is throttled**: 5 wrong passwords for an account (or 20 from one computer) in 15
+  minutes block sign-in for 15 minutes. `poetry run reset-demo` clears all locks. On the company
+  server set `APP_ENV=production` + a strong `JWT_SECRET`, and read "Running on the company
+  server" in `docs/05_RUNBOOK.md` (proxy setting, HTTPS, hide the demo sign-in buttons).
 - Paused runs (waiting for an approval) live in LangGraph's in-memory `MemorySaver`; a backend
   restart loses them.
 - `GET /api/agents/live` polls the database every second (no pub/sub). Fine locally.

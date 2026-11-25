@@ -5,9 +5,11 @@
  * person is notified. IT support can also record a personal email, used for the reset code when
  * someone forgets their work email password. (GET/POST/PUT /api/it/accounts)
  *
- * Nobody resets their own accounts here — they use the assistant like everyone else. */
+ * Nobody resets their own accounts here — they use the assistant like everyone else.
+ * ?q=<email> (the People page's "Reset password") fills in the search and opens that person. */
 import { KeyRound, Search } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { apiGet, apiPost, apiPut } from "../../api/client";
 import type { AccountPerson, AccountResetResponse, AccountsResponse, CompanySystem } from "../../api/types";
@@ -29,7 +31,9 @@ const inputStyle: React.CSSProperties = {
 };
 
 export default function PasswordResets() {
-  const [query, setQuery] = useState("");
+  const [searchParams] = useSearchParams();
+  const linkedEmail = searchParams.get("q");
+  const [query, setQuery] = useState(linkedEmail ?? "");
   const [data, setData] = useState<AccountsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -39,6 +43,8 @@ export default function PasswordResets() {
       .then((res) => {
         setData(res);
         setError(null);
+        const linked = linkedEmail && res.people.find((p) => p.email.toLowerCase() === linkedEmail.toLowerCase());
+        if (linked) setSelectedId((current) => current ?? linked.id);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Couldn't load people"));
   }

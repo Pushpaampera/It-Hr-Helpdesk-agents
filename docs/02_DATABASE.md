@@ -21,11 +21,11 @@ employees, 1 IT support, 1 HR, 1 admin, password `Demo@1234` (bcrypt-hashed). Th
 48-person random seed described elsewhere in this file is historical.
 
 > **Note (2026-11-23):** this file documents the Phase 1 schema (`0001_init.sql`) in detail.
-> Migrations `0002`–`0012` added to it; read each `backend/migrations/*.sql` file and its
+> Migrations `0002`–`0014` added to it; read each `backend/migrations/*.sql` file and its
 > `docs/07_CHANGELOG.md` entry for those changes: `0002` confirmation status, `0003` leave undo,
 > `0004` HR cases, `0005` notifications, `0006` email preferences, `0007`/`0008` IT support role,
 > `0009` password reset, `0010` company accounts, `0011` realistic access examples, `0012` leave
-> drafts.
+> drafts, `0013` policy management, `0014` sign-in throttling (both below).
 
 ### `audit_log`
 id · actor_id (fk users) · action · target_type · target_id · detail (jsonb) · ip · ts ·
@@ -45,6 +45,24 @@ metadata (jsonb) · created_at. Indexes: GIN on `tsv`, btree on `article_id`, an
 `ivfflat (embedding vector_cosine_ops) WITH (lists = 100)` automatically if the server's
 pgvector build doesn't support HNSW. Seed count: **130** chunks (averaging ~1.3 chunks/article —
 most articles fit in a single ~300-500 token chunk; longer ones split on headings).
+
+### `knowledge_articles`: managed on the Company Policies page (migration `0013`)
+Extra columns: `changed_in_app` (bool; set once a policy is added/changed/removed in the app, so
+`poetry run refresh-kb` never overwrites it), `updated_by_name` (who last changed it, as plain
+text: `reset-demo` deletes non-demo users, so it is deliberately not a link to `users`),
+`archived_at` (a removed policy: hidden from the page and from the assistant's search, kept).
+
+### `knowledge_article_versions` (migration `0013`)
+id · article_id (fk knowledge_articles, cascade) · version · title · category · body ·
+source_name · written_by_name (NULL = the original text from the seed) · written_at ·
+created_at. Unique `(article_id, version)`. One row per earlier version, saved just before an
+update. Index: `article_id`.
+
+### `login_attempts` (migration `0014`)
+id · email (lower-cased, as typed; the account may not exist) · ip · created_at. Indexes:
+`(email, created_at)`, `(ip, created_at)`. One row per failed sign-in (`app/login_guard.py`); a
+successful sign-in deletes that email's rows, rows older than a day are deleted as new ones
+arrive, and `reset-demo` empties it.
 
 ## Conversations and runs
 ### `conversations`

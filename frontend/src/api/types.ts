@@ -338,8 +338,59 @@ export type KbArticle = {
   version: number;
   updated_at: string;
   created_at: string;
+  /** Who last changed it on the Company Policies page; null for the original text. */
+  updated_by_name?: string | null;
 };
 export type KbArticleDetail = { article: KbArticle; chunks: KbChunk[] };
+
+// Managing policies on the Company Policies page (backend/app/routers/policies.py)
+export type PolicyDept = "IT" | "HR";
+// GET /api/kb/articles (HR, IT support, admin)
+export type PolicySummary = {
+  id: string;
+  dept: PolicyDept;
+  category: string;
+  title: string;
+  source_name: string;
+  version: number;
+  updated_at: string;
+  updated_by_name: string | null;
+  changed_in_app: boolean;
+};
+export type PolicyList = { policies: PolicySummary[]; manage_departments: PolicyDept[] };
+// GET /api/kb/articles/{id}/versions
+export type PolicyVersion = {
+  version: number;
+  title: string;
+  category: string;
+  body: string;
+  source_name: string;
+  written_by_name: string | null;
+  written_at: string;
+};
+// POST /api/kb/extract-text
+export type ExtractedPolicyText = { text: string; file_name: string; suggested_title: string };
+
+// People / user administration (admin): /api/admin/users (backend/app/routers/users.py)
+export type ManagedPerson = {
+  id: string;
+  name: string;
+  email: string;
+  personal_email: string | null;
+  role: Role;
+  department: string;
+  title: string;
+  is_active: boolean;
+  /** Still on a temporary password: hasn't chosen their own yet. */
+  first_sign_in_pending: boolean;
+  temp_password_expires_at: string | null;
+  created_at: string;
+};
+export type PeopleResponse = { people: ManagedPerson[]; departments: string[] };
+/** Open tickets / HR cases put back in their team's queue (deactivated, or moved to another role). */
+export type ReleasedWork = { tickets: string[]; hr_cases: string[] };
+export type PersonCreated = { person: ManagedPerson; temporary_password: string; expires_at: string };
+export type PersonChanged = { person: ManagedPerson; released: ReleasedWork };
 
 // GET /api/agents/status
 export type AgentStatus = { agent: string; name: string; job: string; events_24h: number; avg_latency_ms: number; errors_24h: number };

@@ -12,7 +12,7 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | Path | Page | Who | Notes |
 |------|------|-----|-------|
 | `/` | `Landing` | public | Navy hero with the 3D orbit (`HeroOrbit`), At a glance, About, How it works, What you can do, Meet the AI agents, "Ready to try it?" call to action. |
-| `/login` | `Login` | public | Email/password + demo-account picker. Each browser tab keeps its own session (sessionStorage). |
+| `/login` | `Login` | public | Email/password + demo-account picker. One session per browser (localStorage), shared by every tab; a sign-in / sign-out in one tab reloads the others. |
 | `/change-password` | `ChangePassword` | signed in | Choose a new password; forced after signing in with a temporary password. |
 | `/app/overview` | `Overview` | all | Different per role (`pages/dashboard/Overview.tsx` + `components/dashboard/RoleOverviews.tsx`): employee self-service home; IT support queue (`ItSupportOverview`); HR tiles + who's away (`HrOverview`); admin help requests + system health (`AdminHelpRequests`, `AdminHealth`). |
 | `/app/assistant` | `Assistant` | all | Chat with the agent team (`POST /api/chat/stream`, SSE), live agent panel, Markdown answers, voice input + read-aloud, role welcome + side panel. |
@@ -20,9 +20,10 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | `/app/password-resets` | `PasswordResets` | it_support, admin | Company account password resets (`/api/it/accounts`). |
 | `/app/hr-support` | `TalkToHr` | employee, it_support | Private channel to HR (`/api/hr-cases`). |
 | `/app/hr-cases` | `HrCases` | hr | Private Cases (HR only, not admin). |
+| `/app/people` | `People` | admin | Add people (temporary password shown once, 7 days), edit details and role, Reset password (opens Password Resets on them via `?q=<email>`), Deactivate / Reactivate (`/api/admin/users`). |
 | `/app/approvals` | `Approvals` | admin | Access requests (`POST /api/approvals/{id}/decide`; **POST**, not PATCH). |
 | `/app/hr-insights` | `HrInsights` | hr | "HR Dashboard": leave approvals, who's away. |
-| `/app/kb` | `KnowledgeBase` | hr, admin | "Company Policies": search/compare/read the help articles. |
+| `/app/kb` | `KnowledgeBase` | hr, it_support, admin | "Company Policies": HR see only HR policies and IT support only IT policies (no department choice for them); admin sees both. List, search/compare/read, Add a policy, Update (add to it / replace it), Remove and earlier versions (`/api/kb/articles*`). `?article=<id>` opens a policy (notification links). |
 | `/app/reports` | `Reports` | hr, admin | Period filter (30/90/180/365 days), team filter (admin only; HR always HR), summary cards, monthly charts (solved by AI vs needed a person, AI-solved rate, AI cost), tickets by team/status/priority/category, month-by-month table, Download CSV / Excel (`/api/reports/*`). |
 | `/app/control-room` | `ControlRoom` | admin | Live feed of agent activity (`GET /api/agents/live`), recent runs + replay. |
 | `/app/reinforcement-lab` | `ReinforcementLab` | admin | The strategy learner's state (`GET /api/bandit/stats`). |
@@ -112,7 +113,12 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   upcoming-leave stats plus a live pending-leave-request decide list.
 - `src/pages/dashboard/KnowledgeBase.tsx` (Phase 10) — search/compare-strategies/article-reader
   over the real RAG knowledge base; the "Compare strategies" view is the same lexical/semantic/
-  hybrid comparison the bandit picks between.
+  hybrid comparison the bandit picks between. Since 2026-11-25 it also lists every policy and
+  lets HR / IT support / admin manage theirs (Update, Remove, Earlier versions).
+- `src/components/policies/PolicyForm.tsx` (2026-11-25) — the Add a policy / Update form: title,
+  category (existing ones suggested), text typed or read from an uploaded file
+  (`POST /api/kb/extract-text` fills the box; nothing is saved until Save), "Add to the existing
+  policy" or "Replace the whole text", "Let everyone know".
 - `src/pages/dashboard/ControlRoom.tsx` (Phase 11) — per-agent 24h health cards, an always-on
   live feed over `GET /api/agents/live` (via `streamGetSSE`), and a recent-runs table with a
   Replay panel (`GET /api/runs/{id}/events`).

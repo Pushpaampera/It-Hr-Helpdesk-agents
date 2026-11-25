@@ -1,5 +1,67 @@
 # 06 — Decision Log
 
+### 2026-11-25 — People: admin only, 7-day first password, deactivate instead of delete
+**Decision** (`backend/app/routers/users.py`):
+- **Admin only** (operator's choice), like Request Hub's super admin: role changes decide what
+  someone can see, so they stay in one place.
+- **First password works 7 days** (operator's choice), not the 15 minutes of a reset: a new
+  starter may first sign in days later. It is shown once to the admin and must be changed at
+  first sign-in (the existing forced-change flow). Resets stay at 15 minutes.
+- **Deactivate, never delete**: tickets, chats, approvals and the audit log point at people;
+  deleting would break history. A deactivated person is refused at sign-in and on every request.
+- **Work isn't left with someone who can't do it**: deactivating, or moving someone to a role that
+  can't work it, puts their open tickets / HR cases back in the team queue with a note, and tells
+  the team. Moving to admin keeps tickets (admins can work any), but HR cases are HR-only.
+- **No self-lockout**: no changing your own role, no deactivating yourself, and at least one
+  active admin always remains.
+- **Password resets aren't duplicated**: "Reset password" opens the existing Password Resets page
+  on that person.
+- **New people get the standard leave balances** from the HR policy articles (24 / 12 / 7 / 112),
+  so the leave assistant works for them from day one.
+
+### 2026-11-25 — Sign-in throttling in the database, by account and by computer
+**Decision** (`app/login_guard.py`, migration `0014`):
+- **Both limits**: per account (5 / 15 min) stops guessing one person's password; per computer
+  (20 / 15 min) stops one machine trying a list of accounts. Either alone leaves the other attack open.
+- **In the database, not in memory**: the company server may restart or run several processes; an
+  in-memory counter would reset or be split between them.
+- **Unknown emails are treated exactly like real ones** (same 401 text, same timing via a stand-in
+  hash, same lock), so neither the answer nor its speed tells an attacker which emails exist.
+- **Trade-off accepted**: someone who knows a colleague's email could lock their sign-in for 15
+  minutes by typing wrong passwords. That is the usual price of account locks; the message tells
+  the person to wait or ask IT support, and `reset-demo` / one SQL line clears it.
+- **Production mode is opt-in** (`APP_ENV=production`) so development stays exactly as it was;
+  in production a weak or missing `JWT_SECRET` stops the app from starting rather than running
+  with a secret anyone could know.
+- Rejected: a CAPTCHA (needs an outside service; this app must run locally) and locking accounts
+  until an admin unlocks them (a lock that never lifts by itself is easy to abuse).
+
+### 2026-11-25 — Company Policies: who manages what, and how changes are kept safe
+**Decision** (`backend/app/routers/policies.py`, migration `0013`):
+- **HR see and manage only HR policies, IT support only IT policies, admin both**, checked on
+  the server for every list / read / search / add / update / remove. The other team's policies
+  don't exist for them (404). (First built with "everyone on staff can read all policies"; the
+  operator corrected it the same day: IT support must have no access to HR's policies.) The
+  assistant still answers anyone from every policy, because it applies to them as employees. Employees don't get the page (operator's choice); they learn policies
+  through the assistant, and "Let everyone know" gives them a bell notification with no link.
+- **An upload never saves on its own**: `POST /api/kb/extract-text` only returns the text, which
+  is shown in the form to check and correct before Save. Scanned PDFs, odd Word layouts and
+  wrong files are caught by a person before the assistant ever sees them. Word files are read
+  with the standard library (headings become `## ` sections); PDFs with `pypdf`.
+- **Update = add to it (default) or replace it.** "Add" puts the new text at the end under
+  "## Update (date)", so the existing rules stay and the change is visible and searchable as its
+  own section. Every update first copies the current text to `knowledge_article_versions`.
+- **Remove hides, doesn't delete** (`archived_at`): the retriever and the page skip it, but the
+  text and its versions stay, in case it was removed by mistake.
+- **Who changed it is stored as a name, not a link to `users`**: `reset-demo` deletes everyone
+  except the demo people, and a foreign key would make that fail (or lose the policy).
+- **`refresh-kb` skips anything changed in the app** (`changed_in_app`), so re-running it can't
+  silently put back the old text HR replaced.
+- **Same title twice in one department is refused** (409): it would give the assistant two
+  competing answers; the person is told to update the existing one.
+- Known effect: the Evaluation page's 70 golden questions expect some of the original policies.
+  Removing or renaming one of those lowers the evaluation score; that's expected.
+
 ### 2026-11-23 — Reports: what each number means, and who sees what
 **Decision** (`backend/app/routers/reports.py`):
 - **Solved by AI** = an agent run with `status='resolved'` AND `outcome='resolved'`. Runs the

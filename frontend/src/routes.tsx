@@ -13,6 +13,7 @@ import Costs from "./pages/dashboard/Costs";
 import Evaluation from "./pages/dashboard/Evaluation";
 import HrInsights from "./pages/dashboard/HrInsights";
 import KnowledgeBase from "./pages/dashboard/KnowledgeBase";
+import People from "./pages/dashboard/People";
 import Overview from "./pages/dashboard/Overview";
 import PasswordResets from "./pages/dashboard/PasswordResets";
 import ReinforcementLab from "./pages/dashboard/ReinforcementLab";
@@ -41,6 +42,7 @@ export default function AppRoutes() {
           <Route path="password-resets" element={<PasswordResets />} />
           <Route path="hr-support" element={<TalkToHr />} />
           <Route path="hr-cases" element={<HrCases />} />
+          <Route path="people" element={<People />} />
           <Route path="approvals" element={<Approvals />} />
           <Route path="hr-insights" element={<HrInsights />} />
           <Route path="kb" element={<KnowledgeBase />} />

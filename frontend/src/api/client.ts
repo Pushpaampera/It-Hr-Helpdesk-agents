@@ -54,7 +54,35 @@ export function apiPut<T>(path: string, body?: unknown): Promise<T> {
   return apiFetch<T>(path, { method: "PUT", body: body !== undefined ? JSON.stringify(body) : undefined });
 }
 
+export function apiDelete<T>(path: string): Promise<T> {
+  return apiFetch<T>(path, { method: "DELETE" });
+}
+
 export default apiFetch;
+
+/** Uploads a file (multipart/form-data) with the signed-in person's token. Kept apart from
+ * apiFetch, which always sends JSON: the browser must set the multipart Content-Type itself. */
+export async function apiUpload<T>(path: string, file: File, fieldName = "file"): Promise<T> {
+  const token = useAuthStore.getState().token;
+  const headers = new Headers();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const form = new FormData();
+  form.append(fieldName, file);
+
+  const res = await fetch(`/api${path}`, { method: "POST", headers, body: form });
+  if (res.status === 401) useAuthStore.getState().logout();
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {
+      // No JSON body — fall back to statusText.
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return (await res.json()) as T;
+}
 
 /** Downloads a file from the API (e.g. a CSV / Excel report) with the signed-in person's token,
  * since a plain <a href> can't send the Authorization header. Saves it under the server's

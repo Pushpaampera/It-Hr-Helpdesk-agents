@@ -1,44 +1,34 @@
-/** The logged-in user and JWT, shared across every page.
+/** The logged-in user and JWT, shared across every page AND every tab of the browser.
  *
- * Each browser tab keeps its OWN session (sessionStorage), so you can be the employee in one tab
- * and HR or IT support in another, and a refresh keeps each tab in its own role. (It used to be
- * one localStorage entry for all tabs: the last login overwrote the others, so refreshing the
- * employee tab came back as HR.) A brand-new tab has no session yet, so it starts from the most
- * recent login (kept in localStorage) instead of asking you to sign in again. */
+ * One sign-in per browser, like most sites: it lives in localStorage, so every tab is the same
+ * person. Signing in, switching account or signing out in one tab reloads the other open tabs,
+ * so no tab keeps showing (or acting as) the previous person. To try two roles side by side,
+ * use a second browser or a private window.
+ * (Until Nov 2026 each tab kept its own session in sessionStorage; `migrateOldSession` carries
+ * the most recent of those over once, so nobody is signed out by the change.) */
 import { create } from "zustand";
-import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 
 import apiFetch from "../api/client";
 import type { LoginResponse, User } from "../api/types";
 
-const LAST_LOGIN_KEY = "helpdesk.auth.last";
+const AUTH_KEY = "helpdesk.auth";
+/** Left by the old per-tab version: the most recent login, used to start new tabs. */
+const OLD_LAST_LOGIN_KEY = "helpdesk.auth.last";
 
-const perTabStorage: StateStorage = {
-  getItem: (name) => {
-    try {
-      return window.sessionStorage.getItem(name) ?? window.localStorage.getItem(LAST_LOGIN_KEY);
-    } catch {
-      return null;
+function migrateOldSession() {
+  try {
+    const last = window.localStorage.getItem(OLD_LAST_LOGIN_KEY);
+    if (last) {
+      window.localStorage.setItem(AUTH_KEY, last);
+      window.localStorage.removeItem(OLD_LAST_LOGIN_KEY);
     }
-  },
-  setItem: (name, value) => {
-    try {
-      window.sessionStorage.setItem(name, value);
-      // Only a real login becomes the starting session for new tabs; a logout in one tab must
-      // not sign out the others.
-      if (JSON.parse(value)?.state?.token) window.localStorage.setItem(LAST_LOGIN_KEY, value);
-    } catch {
-      // storage unavailable (private mode etc.): the session just won't survive a refresh
-    }
-  },
-  removeItem: (name) => {
-    try {
-      window.sessionStorage.removeItem(name);
-    } catch {
-      // ignore
-    }
-  },
-};
+    window.sessionStorage.removeItem(AUTH_KEY);
+  } catch {
+    // storage unavailable (private mode etc.): nothing to migrate
+  }
+}
+migrateOldSession();
 
 type AuthState = {
   token: string | null;
@@ -78,15 +68,7 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: () => {
-        const userId = get().user?.id;
         set({ token: null, user: null, isAuthenticated: false, error: null });
-        // Don't let a new tab start as the person who just signed out.
-        try {
-          const last = window.localStorage.getItem(LAST_LOGIN_KEY);
-          if (last && JSON.parse(last)?.state?.user?.id === userId) window.localStorage.removeItem(LAST_LOGIN_KEY);
-        } catch {
-          // ignore
-        }
       },
 
       changePassword: async (currentPassword: string, newPassword: string) => {
@@ -108,8 +90,8 @@ export const useAuthStore = create<AuthState>()(
       },
     }),
     {
-      name: "helpdesk.auth",
-      storage: createJSONStorage(() => perTabStorage),
+      name: AUTH_KEY,
+      storage: createJSONStorage(() => window.localStorage),
       partialize: (state) => ({ token: state.token, user: state.user }),
       onRehydrateStorage: () => (state) => {
         if (state) state.isAuthenticated = Boolean(state.token);
@@ -117,3 +99,26 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 );
+
+/** Keeps every open tab on the same sign-in. The browser tells the other tabs when this tab
+ * changes the saved session: a different token (signed in, switched account, signed out) reloads
+ * the page, so its data, live streams and polling restart as the right person (or land on
+ * /login); the same token with updated user details just refreshes the store. */
+function tokenOf(raw: string | null): string | null {
+  try {
+    return raw ? (JSON.parse(raw)?.state?.token ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.storageArea !== window.localStorage) return;
+  // event.key is null when all of localStorage was cleared (e.g. "Clear site data").
+  if (event.key !== AUTH_KEY && event.key !== null) return;
+  if (tokenOf(event.newValue) !== useAuthStore.getState().token) {
+    window.location.reload();
+  } else {
+    void useAuthStore.persist.rehydrate();
+  }
+});
