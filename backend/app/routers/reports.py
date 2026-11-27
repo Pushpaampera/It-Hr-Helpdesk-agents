@@ -15,8 +15,9 @@ Definitions (also in docs/06_DECISIONS.md):
   * Escalated     = an agent run that ended in a ticket (status 'escalated').
   * AI-solved rate = solved by AI / (solved by AI + escalated).
   * Resolved by staff = tickets with status 'resolved' or 'closed'.
-  * Overdue       = an unfinished ticket past its response-time target (agents/ticketing.py
-                    SLA_HOURS, the same rule the Tickets page uses).
+  * Overdue       = an unfinished ticket past its deadline: its own (extended, or restarted by a
+                    priority change) or else agents/ticketing.py SLA_HOURS from when it was
+                    raised; the same rule the Tickets page uses.
   * Teams: IT = ticket categories IT + General and chats routed IT or OTHER; HR = ticket category
     HR, chats routed HR, and leave requests.
 
@@ -33,7 +34,7 @@ from fastapi.responses import Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.agents.ticketing import FINISHED, SLA_HOURS
+from app.agents.ticketing import FINISHED, OVERDUE_SQL
 from app.db import get_db
 from app.deps import require_roles
 from app.models.user import User
@@ -50,16 +51,8 @@ TICKET_PRIORITIES = ("low", "medium", "high", "urgent")
 TICKET_TEAM_SQL = {"all": "TRUE", "it": "t.category IN ('IT', 'General')", "hr": "t.category = 'HR'"}
 RUN_TEAM_SQL = {"all": "TRUE", "it": "r.route IN ('IT', 'OTHER')", "hr": "r.route = 'HR'"}
 FINISHED_SQL = ", ".join(f"'{s}'" for s in FINISHED)
-# Built from ticketing.SLA_HOURS so the report and the Tickets page can never disagree.
-SLA_HOURS_SQL = (
-    "CASE t.priority "
-    + " ".join(f"WHEN '{p}' THEN {int(h)}" for p, h in SLA_HOURS.items())
-    + " ELSE 24 END"
-)
-OVERDUE_SQL = (
-    f"(t.status NOT IN ({FINISHED_SQL}) "
-    f"AND now() > t.created_at + make_interval(hours => {SLA_HOURS_SQL}))"
-)
+# OVERDUE_SQL comes from agents/ticketing.py, the same deadline rule the Tickets page uses, so the
+# report and the page can never disagree.
 AI_SOLVED_SQL = "(r.status = 'resolved' AND r.outcome = 'resolved')"
 PERIOD_SQL = "now() - make_interval(days => :days)"
 

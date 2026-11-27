@@ -1,17 +1,20 @@
 /** Audit Log (admin). Every mock-API call and approval/leave decision already writes a real row
- * here via app/mock_apis/__init__.py::log_action; this just surfaces it
- * (GET /api/admin/audit-log, filterable by action/actor via GET .../actions for the dropdown). */
+ * here via app/mock_apis/__init__.py::log_action; this just surfaces it, 25 at a time with
+ * Previous / Next so no entry is out of reach (GET /api/admin/audit-log/paged, filterable by
+ * action via GET .../actions for the dropdown). */
 import { useEffect, useState } from "react";
 
 import { apiGet } from "../../api/client";
-import type { AuditLogEntry } from "../../api/types";
+import type { AuditLogEntry, Paged } from "../../api/types";
 import InfoBanner from "../../components/ui/InfoBanner";
+import Pager from "../../components/ui/Pager";
 import Panel from "../../components/ui/Panel";
 import DashboardHeader from "../../components/dashboard/DashboardHeader";
 import PageTransition from "../../design/pageTransition";
 
 export default function AuditLog() {
-  const [entries, setEntries] = useState<AuditLogEntry[] | null>(null);
+  const [list, setList] = useState<Paged<AuditLogEntry> | null>(null);
+  const [page, setPage] = useState(1);
   const [actions, setActions] = useState<string[]>([]);
   const [actionFilter, setActionFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -23,11 +26,14 @@ export default function AuditLog() {
   }, []);
 
   useEffect(() => {
-    const qs = actionFilter ? `?action=${actionFilter}&limit=200` : "?limit=200";
-    apiGet<AuditLogEntry[]>(`/admin/audit-log${qs}`)
-      .then(setEntries)
+    const qs = new URLSearchParams({ page: String(page) });
+    if (actionFilter) qs.set("action", actionFilter);
+    apiGet<Paged<AuditLogEntry>>(`/admin/audit-log/paged?${qs}`)
+      .then(setList)
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load audit log"));
-  }, [actionFilter]);
+  }, [actionFilter, page]);
+
+  const entries = list?.items ?? null;
 
   if (error) return <Panel style={{ padding: "var(--space-5)", color: "var(--danger)" }}>{error}</Panel>;
 
@@ -43,7 +49,7 @@ export default function AuditLog() {
         <select
           aria-label="Filter by action"
           value={actionFilter}
-          onChange={(e) => setActionFilter(e.target.value)}
+          onChange={(e) => { setActionFilter(e.target.value); setPage(1); }}
           style={{ fontSize: "0.8125rem", padding: "var(--space-2) var(--space-3)", borderRadius: "var(--radius-md)", background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" }}
         >
           <option value="">All actions</option>
@@ -82,6 +88,7 @@ export default function AuditLog() {
             </tbody>
           </table>
         )}
+        {list && list.total > 0 && <Pager page={list.page} pageSize={list.page_size} total={list.total} onPage={setPage} label="Audit log pages" />}
       </Panel>
     </div>
     </PageTransition>

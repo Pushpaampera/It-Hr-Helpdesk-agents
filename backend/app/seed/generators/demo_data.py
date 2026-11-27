@@ -41,7 +41,7 @@ CAST = {
 # Everything that belongs to people or activity; all of it is rebuilt below.
 ACTIVITY_TABLES = [
     "password_resets", "company_accounts", "leave_drafts", "bandit_rewards", "bandit_decisions", "feedback", "agent_events", "messages", "ticket_consults",
-    "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
+    "ticket_attachments", "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
     "leave_requests", "hr_case_messages", "hr_cases", "notifications", "audit_log", "payslips", "leave_balances",
     "login_attempts",  # so nobody stays locked out of sign-in after a reset
 ]

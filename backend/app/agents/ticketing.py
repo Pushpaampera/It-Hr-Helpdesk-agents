@@ -27,6 +27,16 @@ SLA_HOURS = {"urgent": 4, "high": 8, "medium": 24, "low": 72}
 FINISHED = ("resolved", "closed")
 
 
+# The same deadline rule in SQL, on a tickets row aliased `t` (the Tickets list and Reports): a
+# ticket's own deadline (extended, or restarted by a priority change) or else the standard one.
+DUE_SQL = (
+    "COALESCE(t.due_at, t.created_at + make_interval(hours => CASE t.priority "
+    + " ".join(f"WHEN '{p}' THEN {int(h)}" for p, h in SLA_HOURS.items())
+    + " ELSE 24 END))"
+)
+OVERDUE_SQL = "(t.status NOT IN (" + ", ".join(f"'{s}'" for s in FINISHED) + f") AND now() > {DUE_SQL})"
+
+
 def team_for(category: str) -> str:
     return TEAM_FOR_CATEGORY.get(category, "it_support")
 

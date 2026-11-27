@@ -15,17 +15,29 @@ own ticket; replying to a resolved one reopens it.
 
 Internal notes and consults are staff-only: the employee's view never includes them.
 Everyone involved is notified in the bell (and by email for important things, per their choice).
+
+Deadlines: a ticket is due its priority's hours after it was raised (agents/ticketing.py). The team
+working it can extend the deadline with a reason the employee sees; changing the priority
+restarts the deadline from that moment. Both are stored in tickets.due_at.
+
+Files (attachments): anyone who can post a message can send files with it (up to 5, 10 MB each,
+types checked in app/ticket_files.py). A file has its message's visibility, so a file on an
+internal note is staff-only. Downloading uses the same rules as seeing the ticket. The person who
+added a file, or an admin, can remove it; the history keeps a "removed" line.
 """
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app import ticket_files
 from app.agents import password_reset
-from app.agents.ticketing import FINISHED, TEAM_LABEL, due_at, team_for
+from app.agents.ticketing import FINISHED, OVERDUE_SQL, SLA_HOURS, TEAM_LABEL, due_at, team_for
 from app.db import get_db
 from app.deps import get_current_user, require_roles
 from app.mock_apis import company_accounts, it_system
@@ -98,22 +110,25 @@ def can_view_run(db: Session, run_id: str, user: User) -> bool:
 # ---------- helpers ----------
 
 def _sla(row: dict) -> dict:
-    due = due_at(row["created_at"], row["priority"])
+    """The ticket's deadline: its own (set by an extension or a priority change) or else the
+    standard one for its priority, counted from when it was raised."""
+    due = row.get("due_at") or due_at(row["created_at"], row["priority"])
     overdue = row["status"] not in FINISHED and datetime.now(timezone.utc) > due
     return {"due_at": due, "overdue": overdue}
 
 
-def _event(db: Session, ticket_id: str, actor: User | str, type_: str, note: str | None, internal: bool = False) -> None:
+def _event(db: Session, ticket_id: str, actor: User | str, type_: str, note: str | None, internal: bool = False) -> str:
+    """Adds a line to the ticket's history and returns its id."""
     name = actor if isinstance(actor, str) else actor.name
     author_id = None if isinstance(actor, str) else str(actor.id)
-    db.execute(
+    return str(db.execute(
         text(
             """INSERT INTO ticket_events (ticket_id, actor, type, note, author_id, visibility)
-               VALUES (:id, :actor, :type, :note, :author, :vis)"""
+               VALUES (:id, :actor, :type, :note, :author, :vis) RETURNING id"""
         ),
         {"id": ticket_id, "actor": name, "type": type_, "note": note, "author": author_id,
          "vis": "internal" if internal else "public"},
-    )
+    ).scalar_one())
 
 
 def _clean(body: str | None, what: str) -> str:
@@ -125,8 +140,37 @@ def _clean(body: str | None, what: str) -> str:
     return value
 
 
+def _duration(hours: int) -> str:
+    """'4 hours', '1 day', '2 days'."""
+    if hours % 24 == 0:
+        days = hours // 24
+        return f"{days} day{'s' if days != 1 else ''}"
+    return f"{hours} hour{'s' if hours != 1 else ''}"
+
+
 def _link(ticket_id: str) -> str:
     return f"/app/tickets?ticket={ticket_id}"
+
+
+def _with_attachments(db: Session, ticket_id: str, events: list[dict], user: User) -> list[dict]:
+    """Adds each message's files (name, type, size; never the contents) to the events this person
+    may see. Files on events they can't see (internal notes, for the employee) are left out."""
+    by_event: dict[str, list[dict]] = {}
+    shown = {str(e["id"]) for e in events}
+    if shown:
+        rows = db.execute(
+            text(
+                """SELECT id, event_id, filename, content_type, size_bytes, uploaded_by, uploaded_by_name, created_at
+                     FROM ticket_attachments WHERE ticket_id = :id ORDER BY created_at, filename"""
+            ),
+            {"id": ticket_id},
+        ).mappings().all()
+        for r in rows:
+            if str(r["event_id"]) in shown:
+                item = {k: r[k] for k in ("id", "filename", "content_type", "size_bytes", "uploaded_by_name", "created_at")}
+                item["can_remove"] = user.role == "admin" or str(r["uploaded_by"]) == str(user.id)
+                by_event.setdefault(str(r["event_id"]), []).append(item)
+    return [{**e, "attachments": by_event.get(str(e["id"]), [])} for e in events]
 
 
 def _detail(db: Session, ticket_id: str, user: User) -> dict:
@@ -156,7 +200,7 @@ def _detail(db: Session, ticket_id: str, user: User) -> dict:
         ticket.pop("context", None)  # the AI's internal working notes are for staff
     return {
         "ticket": {**ticket, **_sla(ticket)},
-        "events": [dict(e) for e in events],
+        "events": _with_attachments(db, ticket_id, [dict(e) for e in events], user),
         "consults": consults,
         "permissions": {
             "can_manage": _can_manage(ticket, user),
@@ -169,18 +213,20 @@ def _detail(db: Session, ticket_id: str, user: User) -> dict:
 
 # ---------- list ----------
 
-@router.get("")
-def list_tickets(
-    status: str | None = None,
-    category: str | None = None,
-    scope: str | None = None,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """`scope` (staff): 'mine' = assigned to me, 'own' = ones I raised myself, 'unassigned',
-    'asked' = (admin) IT support / HR asked an admin for help on it, 'overdue'. Anything else =
-    everything I can see."""
-    visible, params = _visible(current_user)
+PAGE_SIZE = 25
+
+_LIST_COLUMNS = """t.id, t.number, t.user_id, u.name AS user_name, u.department AS user_department,
+                   t.category, t.priority, t.status, t.summary, t.assignee_id, a.name AS assignee_name,
+                   t.waiting_on, t.resolved_at, t.created_at, t.due_at,
+                   (SELECT count(*) FROM ticket_consults c WHERE c.ticket_id = t.id AND c.status = 'open') AS open_consults"""
+_LIST_FROM = """FROM tickets t JOIN users u ON u.id = t.user_id
+               LEFT JOIN users a ON a.id = t.assignee_id"""
+
+
+def _list_filter(user: User, status: str | None, category: str | None, scope: str | None) -> tuple[str, dict]:
+    """The WHERE clause (and its parameters) for a ticket list: what this person may see, narrowed
+    by status, category and scope. Shared by the full list and the page-by-page list."""
+    visible, params = _visible(user)
     where = [visible]
     if status:
         where.append("t.status = :status")
@@ -190,30 +236,57 @@ def list_tickets(
         params["category"] = category
     if scope == "mine":
         where.append("t.assignee_id = :me")
-        params["me"] = str(current_user.id)
+        params["me"] = str(user.id)
     elif scope == "own":
         where.append("t.user_id = :me")
-        params["me"] = str(current_user.id)
+        params["me"] = str(user.id)
     elif scope == "unassigned":
         where.append("t.assignee_id IS NULL AND t.status NOT IN ('resolved', 'closed')")
     elif scope == "asked":
         where.append("EXISTS (SELECT 1 FROM ticket_consults c WHERE c.ticket_id = t.id AND c.status = 'open')")
+    elif scope == "overdue":
+        where.append(OVERDUE_SQL)  # the same deadline rule as _sla, in SQL
+    return " AND ".join(where), params
+
+
+@router.get("")
+def list_tickets(
+    status: str | None = None,
+    category: str | None = None,
+    scope: str | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Every ticket this person can see (the Overview pages count from it; the Tickets page uses
+    /paged). `scope` (staff): 'mine' = assigned to me, 'own' = ones I raised myself, 'unassigned',
+    'asked' = (admin) IT support / HR asked an admin for help on it, 'overdue'. Anything else =
+    everything I can see."""
+    where, params = _list_filter(current_user, status, category, scope)
     rows = db.execute(
-        text(
-            f"""SELECT t.id, t.number, t.user_id, u.name AS user_name, u.department AS user_department,
-                   t.category, t.priority, t.status, t.summary, t.assignee_id, a.name AS assignee_name,
-                   t.waiting_on, t.resolved_at, t.created_at,
-                   (SELECT count(*) FROM ticket_consults c WHERE c.ticket_id = t.id AND c.status = 'open') AS open_consults
-               FROM tickets t JOIN users u ON u.id = t.user_id
-               LEFT JOIN users a ON a.id = t.assignee_id
-               WHERE {' AND '.join(where)} ORDER BY t.created_at DESC"""
-        ),
-        params,
+        text(f"SELECT {_LIST_COLUMNS} {_LIST_FROM} WHERE {where} ORDER BY t.created_at DESC"), params,
     ).mappings().all()
-    result = [{**dict(r), **_sla(r)} for r in rows]
-    if scope == "overdue":
-        result = [r for r in result if r["overdue"]]
-    return result
+    return [{**dict(r), **_sla(r)} for r in rows]
+
+
+@router.get("/paged")
+def list_tickets_paged(
+    page: int = Query(1, ge=1),
+    status: str | None = None,
+    category: str | None = None,
+    scope: str | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The same list as GET /api/tickets, 25 at a time, newest first: `{items, total, page,
+    page_size}`. A page past the end returns no items (and the real total)."""
+    where, params = _list_filter(current_user, status, category, scope)
+    total = db.execute(text(f"SELECT count(*) {_LIST_FROM} WHERE {where}"), params).scalar_one()
+    rows = db.execute(
+        text(f"""SELECT {_LIST_COLUMNS} {_LIST_FROM} WHERE {where}
+                 ORDER BY t.created_at DESC, t.id DESC LIMIT :limit OFFSET :offset"""),
+        {**params, "limit": PAGE_SIZE, "offset": (page - 1) * PAGE_SIZE},
+    ).mappings().all()
+    return {"items": [{**dict(r), **_sla(r)} for r in rows], "total": int(total), "page": page, "page_size": PAGE_SIZE}
 
 
 @router.get("/staff", dependencies=[Depends(require_roles(*STAFF_ROLES))])
@@ -322,10 +395,14 @@ def update_ticket(
         _event(db, ticket_id, current_user, "note", _clean(req.note, "a note"), internal=True)
 
     if req.priority is not None and req.priority != ticket["priority"]:
-        sets.append("priority = :priority")
+        # A new priority restarts the deadline from now, with the new priority's time.
+        hours = SLA_HOURS[req.priority]
+        sets += ["priority = :priority", "due_at = now() + make_interval(hours => :due_hours)"]
         params["priority"] = req.priority
+        params["due_hours"] = hours
         _event(db, ticket_id, current_user, "priority_change",
-               f"Priority changed from {ticket['priority']} to {req.priority}.", internal=True)
+               f"Priority changed from {ticket['priority']} to {req.priority}. "
+               f"The deadline restarts: {_duration(hours)} from now.", internal=True)
 
     if req.assignee_id is not None and req.assignee_id != str(ticket.get("assignee_id")):
         assignee = db.execute(
@@ -372,6 +449,49 @@ def claim_ticket(
         f"{current_user.name} from {TEAM_LABEL.get(current_user.role, 'support')} has picked up your ticket.",
         _link(ticket_id), False, False,
     )
+    return _detail(db, ticket_id, current_user)
+
+
+# ---------- deadline: extend it ----------
+
+MAX_EXTENSION_HOURS = 2160  # 90 days at a time
+
+
+class ExtendRequest(BaseModel):
+    hours: int
+    reason: str
+
+
+@router.post("/{ticket_id}/extend")
+def extend_deadline(
+    ticket_id: str, req: ExtendRequest, background: BackgroundTasks,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """The team working the ticket (or an admin) gives it more time: the deadline moves later by
+    `hours` (1 to 2160), with a reason. The employee sees the reason in the ticket's history and
+    gets a bell notification. The new deadline must be in the future."""
+    ticket = _load_ticket(db, ticket_id, current_user)
+    if current_user.role not in STAFF_ROLES or not _can_manage(ticket, current_user):
+        raise HTTPException(403, "Only the team working on this ticket can extend its deadline")
+    if ticket["status"] in FINISHED:
+        raise HTTPException(409, "This ticket is already finished")
+    if not 1 <= req.hours <= MAX_EXTENSION_HOURS:
+        raise HTTPException(400, f"Extend by 1 hour to {MAX_EXTENSION_HOURS // 24} days at a time.")
+    reason = _clean(req.reason, "why it needs more time (the employee will see this)")
+
+    new_due = _sla(ticket)["due_at"] + timedelta(hours=req.hours)
+    if new_due <= datetime.now(timezone.utc):
+        raise HTTPException(400, "The new deadline would still be in the past. Please add more time.")
+    db.execute(text("UPDATE tickets SET due_at = :due WHERE id = :id"), {"due": new_due, "id": ticket_id})
+    more = _duration(req.hours)
+    _event(db, ticket_id, current_user, "deadline_extended", f"Deadline extended by {more}. Reason: {reason}")
+    db.commit()
+    if str(ticket["user_id"]) != str(current_user.id):
+        background.add_task(
+            notify, str(ticket["user_id"]), "ticket_update", f"{ticket['number']} needs a little more time",
+            f"{current_user.name} extended the deadline by {more}. Reason: {reason}"[:600],
+            _link(ticket_id), False, False,
+        )
     return _detail(db, ticket_id, current_user)
 
 
@@ -463,30 +583,43 @@ def post_message(
 ):
     ticket = _load_ticket(db, ticket_id, current_user)
     body = _clean(req.body, "a message")
+    _post_message(db, ticket_id, ticket, current_user, body, req.kind, background)
+    db.commit()
+    return _detail(db, ticket_id, current_user)
+
+
+def _post_message(
+    db: Session, ticket_id: str, ticket: dict, current_user: User, body: str, kind: str,
+    background: BackgroundTasks, files_note: str = "",
+) -> str:
+    """Adds a message to the ticket (staff: reply / question / internal note; the employee: a
+    reply, which answers a question or reopens a finished ticket), moves the ticket on and
+    notifies whoever should know. Returns the message's event id. Every check that can refuse runs
+    before anything is written. Doesn't commit. `files_note` (e.g. "Attached: screenshot.png") is
+    added to the notification only."""
     number, requester = ticket["number"], str(ticket["user_id"])
     is_requester = requester == str(current_user.id)
+    bell_text = f"{body[:480]}\n{files_note}"[:600] if files_note else body[:600]
 
     if _can_manage(ticket, current_user):
-        if req.kind not in ("reply", "question", "internal"):
+        if kind not in ("reply", "question", "internal"):
             raise HTTPException(400, "kind must be reply, question or internal")
-        if req.kind == "internal":
-            _event(db, ticket_id, current_user, "internal_note", body, internal=True)
-        else:
-            if ticket["status"] in FINISHED:
-                raise HTTPException(409, "This ticket is finished. Change its status first to keep working on it.")
-            sets = ["assignee_id = COALESCE(assignee_id, :me)"]
-            if req.kind == "question":
-                sets += ["status = 'waiting'", "waiting_on = 'employee'"]
-            elif ticket["status"] == "open":
-                sets.append("status = 'in_progress'")
-            db.execute(text(f"UPDATE tickets SET {', '.join(sets)} WHERE id = :id"), {"id": ticket_id, "me": str(current_user.id)})
-            _event(db, ticket_id, current_user, "question" if req.kind == "question" else "message", body)
-            if not is_requester:
-                title = (f"{current_user.name} needs more information on {number}" if req.kind == "question"
-                         else f"{current_user.name} replied on {number}")
-                background.add_task(notify, requester, "ticket_message", title, body[:600], _link(ticket_id), True)
-        db.commit()
-        return _detail(db, ticket_id, current_user)
+        if kind == "internal":
+            return _event(db, ticket_id, current_user, "internal_note", body, internal=True)
+        if ticket["status"] in FINISHED:
+            raise HTTPException(409, "This ticket is finished. Change its status first to keep working on it.")
+        sets = ["assignee_id = COALESCE(assignee_id, :me)"]
+        if kind == "question":
+            sets += ["status = 'waiting'", "waiting_on = 'employee'"]
+        elif ticket["status"] == "open":
+            sets.append("status = 'in_progress'")
+        db.execute(text(f"UPDATE tickets SET {', '.join(sets)} WHERE id = :id"), {"id": ticket_id, "me": str(current_user.id)})
+        event_id = _event(db, ticket_id, current_user, "question" if kind == "question" else "message", body)
+        if not is_requester:
+            title = (f"{current_user.name} needs more information on {number}" if kind == "question"
+                     else f"{current_user.name} replied on {number}")
+            background.add_task(notify, requester, "ticket_message", title, bell_text, _link(ticket_id), True)
+        return event_id
 
     if not is_requester:
         raise HTTPException(403, "Only the person who raised this ticket or the team working on it can post here")
@@ -511,14 +644,109 @@ def post_message(
             text("UPDATE tickets SET status = :status, waiting_on = :on WHERE id = :id"),
             {"id": ticket_id, "status": "waiting" if other else "in_progress", "on": other},
         )
-    _event(db, ticket_id, current_user, "employee_reply", body)
-    db.commit()
+    event_id = _event(db, ticket_id, current_user, "employee_reply", body)
 
     title = (f"{current_user.name} reopened {number}" if reopened else f"{current_user.name} replied on {number}")
     if ticket.get("assignee_id"):
-        background.add_task(notify, str(ticket["assignee_id"]), "ticket_message", title, body[:600], _link(ticket_id), reopened)
+        background.add_task(notify, str(ticket["assignee_id"]), "ticket_message", title, bell_text, _link(ticket_id), reopened)
     else:
-        background.add_task(notify_role, team_for(ticket["category"]), "ticket_message", title, body[:600], _link(ticket_id), reopened)
+        background.add_task(notify_role, team_for(ticket["category"]), "ticket_message", title, bell_text, _link(ticket_id), reopened)
+    return event_id
+
+
+# ---------- files (attachments) ----------
+
+@router.post("/{ticket_id}/attachments")
+def post_files(
+    ticket_id: str, background: BackgroundTasks,
+    files: list[UploadFile] = File(...),
+    body: str = Form(""),
+    kind: str = Form("reply"),
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """A message with up to 5 files (multipart form: `files`, optional `body`, `kind` as for
+    /messages). Same rules as posting a message; every file is checked before anything is saved,
+    and the message and its files are saved together or not at all."""
+    ticket = _load_ticket(db, ticket_id, current_user)
+    if not files:
+        raise HTTPException(400, "Please choose a file to attach.")
+    if len(files) > ticket_files.MAX_FILES_PER_MESSAGE:
+        raise HTTPException(400, f"You can attach up to {ticket_files.MAX_FILES_PER_MESSAGE} files at a time.")
+    checked = []
+    for upload in files:
+        data = upload.file.read(ticket_files.MAX_FILE_BYTES + 1)
+        name, content_type = ticket_files.check_file(upload.filename, data)
+        checked.append((name, content_type, data))
+
+    names = [c[0] for c in checked]
+    message = body.strip() or ("Shared a file." if len(checked) == 1 else f"Shared {len(checked)} files.")
+    message = _clean(message, "a message")
+    event_id = _post_message(db, ticket_id, ticket, current_user, message, kind, background,
+                             files_note=f"Attached: {', '.join(names)}"[:240])
+    for name, content_type, data in checked:
+        db.execute(
+            text(
+                """INSERT INTO ticket_attachments
+                       (ticket_id, event_id, uploaded_by, uploaded_by_name, filename, content_type, size_bytes, data)
+                   VALUES (:tid, :eid, :uid, :uname, :name, :ctype, :size, :data)"""
+            ),
+            {"tid": ticket_id, "eid": event_id, "uid": str(current_user.id), "uname": current_user.name,
+             "name": name, "ctype": content_type, "size": len(data), "data": data},
+        )
+    db.commit()
+    return _detail(db, ticket_id, current_user)
+
+
+def _load_attachment(db: Session, ticket: dict, attachment_id: UUID, user: User, with_data: bool = False) -> dict:
+    """A file on a ticket this person can already see (see _load_ticket). A file on a staff-only
+    note is 'not found' for the employee, exactly like the note itself."""
+    row = db.execute(
+        text(
+            f"""SELECT a.id, a.filename, a.content_type, a.size_bytes, a.uploaded_by, e.visibility
+                       {', a.data' if with_data else ''}
+                  FROM ticket_attachments a JOIN ticket_events e ON e.id = a.event_id
+                 WHERE a.id = :aid AND a.ticket_id = :tid"""
+        ),
+        {"aid": str(attachment_id), "tid": str(ticket["id"])},
+    ).mappings().first()
+    if not row or (row["visibility"] == "internal" and not _staff_view(ticket, user)):
+        raise HTTPException(404, "File not found")
+    return dict(row)
+
+
+@router.get("/{ticket_id}/attachments/{attachment_id}")
+def download_file(
+    ticket_id: str, attachment_id: UUID,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """The file itself, always as a download (never opened as a page), with the type the server
+    checked when it was added."""
+    ticket = _load_ticket(db, ticket_id, current_user)
+    attachment = _load_attachment(db, ticket, attachment_id, current_user, with_data=True)
+    name = attachment["filename"]
+    plain = "".join(ch for ch in name if ch.isascii() and ch.isprintable() and ch not in '"\\') or "file"
+    return Response(
+        content=bytes(attachment["data"]),
+        media_type=attachment["content_type"],
+        headers={"Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"},
+    )
+
+
+@router.delete("/{ticket_id}/attachments/{attachment_id}")
+def remove_file(
+    ticket_id: str, attachment_id: UUID,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """The person who added the file, or an admin, removes it. The file is deleted; the ticket's
+    history notes that it was removed (with the same visibility as the message it was on)."""
+    ticket = _load_ticket(db, ticket_id, current_user)
+    attachment = _load_attachment(db, ticket, attachment_id, current_user)
+    if current_user.role != "admin" and str(attachment["uploaded_by"]) != str(current_user.id):
+        raise HTTPException(403, "Only the person who added this file, or an admin, can remove it.")
+    db.execute(text("DELETE FROM ticket_attachments WHERE id = :aid"), {"aid": str(attachment_id)})
+    _event(db, ticket_id, current_user, "attachment_removed", f"Removed the file “{attachment['filename']}”.",
+           internal=attachment["visibility"] == "internal")
+    db.commit()
     return _detail(db, ticket_id, current_user)
 
 

@@ -1,9 +1,9 @@
 # 08 — Testing and Evaluation
 
-Test inventory updated 2026-11-23. The golden-set history below is from Phase 4-12 and hasn't
+Test inventory updated 2026-11-27. The golden-set history below is from Phase 4-12 and hasn't
 been re-run since.
 
-## Current test suite (255 tests, `pytest --collect-only`, 2026-11-23)
+## Current test suite (345 tests, `pytest --collect-only`, 2026-11-27)
 | File | Tests | What it covers |
 |------|-------|----------------|
 | `test_agents_graph.py` | 19 | Full chat graph: IT/HR answers with sources, actions, approvals pause/resume, guard blocking, tickets |
@@ -12,15 +12,22 @@ been re-run since.
 | `test_health.py` | 1 | `/api/health` |
 | `test_hr_cases.py` | 8 | Talk to HR / Private Cases, HR-only access |
 | `test_leave_request.py` | 35 | Step-by-step leave requests: dates, reasons, overlaps, confirm/cancel |
+| `test_login_security.py` | 12 | Sign-in throttling per account / per computer, same answer for unknown emails, security headers, production mode |
+| `test_paging.py` | 15 | Page-by-page Tickets and Audit Log: pages together = the full list for every role and filter, newest first, no repeats; past-the-end and page 0; admin only for the audit log |
 | `test_password_reset.py` | 57 | Company account password help: codes, temporary passwords, blocking, IT resets |
 | `test_payslip.py` | 18 | Own payslip in chat, other people's blocked |
+| `test_policies.py` | 17 | Company Policies: HR / IT support manage only their own, upload checks, versions, remove = hide, notifications |
 | `test_reports.py` | 64 | Reports: HR/admin-only access, HR forced to HR data, period/team validation, figures add up (summary = sum of months = breakdown), CSV/Excel downloads, formula-injection protection. Read-only |
 | `test_retrieval.py` | 4 | Search ranking (exact error codes first, department filter) |
+| `test_ticket_attachments.py` | 23 | Ticket files: who can add / see / download / remove, staff-only files on internal notes, size / count / type limits, fake or unsafe files refused, nothing saved on refusal |
+| `test_ticket_deadlines.py` | 15 | Ticket deadlines: standard deadline unchanged, team extends with a reason (employee told), extensions add up, extended ticket no longer overdue (page, list, Reports), past result / bad hours / no reason refused, only the team, priority change restarts from now |
 | `test_ticket_visibility.py` | 12 | Who can see and change which tickets |
+| `test_users.py` | 8 | People page: admin only, first password, unique emails, no self-lockout, deactivate returns work to the queue |
 
 **Last full result: 191 passed** (2026-11-20, `docs/07_CHANGELOG.md`). `test_reports.py` was added
 later and run on its own: **64 passed** (2026-11-23, with `--noconftest`, so no demo-data reset;
-it only reads). The full 255 have not been run together yet. Tests run against the real
+it only reads). The full suite (now 345) has not been run together since; newer files were run
+with `--noconftest` (results in `docs/07_CHANGELOG.md`). Tests run against the real
 dev database in mock mode with email off, then run `reset-demo` (`tests/conftest.py`).
 
 The sections below are the Phase 12 write-up, kept as history.

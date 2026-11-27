@@ -1,5 +1,56 @@
 # 06 — Decision Log
 
+### 2026-11-27 — Page-by-page lists: new endpoints beside the old ones; overdue in SQL
+**Decision** (`routers/tickets.py`, `routers/admin.py`, `components/ui/Pager.tsx`; operator: 25
+per page):
+- **New `/paged` endpoints instead of changing the old ones**: the Overview pages, the
+  assistant's side panel and the admin overview count from the full ticket list and the
+  audit log's latest few. Changing what those return would have broken them, so they stay as
+  they are, and both lists share one filter function, so they can't drift apart.
+- **Numbered pages with a total** ("Showing 26–50 of 340", Previous / Next), not "load more":
+  people can tell how much there is, and the count is announced to screen readers.
+- **The overdue rule now lives in SQL once** (`ticketing.OVERDUE_SQL`, mirroring `_sla`): paging
+  needs the database to filter, and Reports reuses the same text, so the Tickets page and
+  Reports can't disagree.
+- **Stable order**: newest first with the id as a tie-break, so no ticket can show on two pages
+  or be skipped.
+
+### 2026-11-27 — Ticket deadlines: stored only when they move; a priority change restarts them
+**Decision** (`routers/tickets.py`, migration `0016`; operator: the team extends, a priority
+change resets):
+- **NULL means "standard"**: `tickets.due_at` is written only by an extension or a priority
+  change. Existing and new tickets keep exactly their old deadline, ticket creation (the AI's
+  `create_ticket` and the demo seed) didn't need to change, and the standard rule stays in one
+  place (`SLA_HOURS`). Everything reads `COALESCE(due_at, standard)`.
+- **A priority change counts from that moment**, not from when the ticket was raised: otherwise
+  raising a 2-day-old ticket to urgent would make it overdue instantly and count against the
+  team. It replaces any earlier extension (the new priority is the new promise).
+- **Extensions add to the current deadline**, 1 hour to 90 days at a time (Request Hub's limit),
+  must end in the future, and always need a reason. The reason is public: the employee is the
+  one waiting, so they're told why (bell only, no email: it's an update, not an action for them).
+- **Team, not admin only** (operator's choice): the people working the ticket know when a part is
+  late. The history line records who extended it and why.
+
+### 2026-11-27 — Ticket files: on messages, in the database, checked by content
+**Decision** (`app/ticket_files.py`, `routers/tickets.py`, migration `0015`; operator agreed to
+Claude's suggestions):
+- **Files go with a message** in the ticket conversation, like Request Hub's "comment with a
+  file". So a file gets the message's rules for free: who can post, the finished-ticket rule, and
+  visibility (a file on an internal note is staff-only). Not in the assistant chat for now: that
+  would mean changing the AI flow.
+- **Who sees a file = who sees the ticket**, checked on every download with the same query the
+  ticket page uses. Files the employee may not see answer "not found", like the note itself.
+- **10 MB per file, 5 per message** (Request Hub allows 25 MB): screenshots and PDFs fit easily,
+  it matches the policy upload limit, and it keeps the database small.
+- **A short list of types, checked by content**: pictures, PDF, Word, Excel, text. Archives,
+  programs, .html and .svg are refused because they can hide or run code; Office files with
+  macros too. The served type comes from the server's check, never the browser, and downloads
+  are always attachments with `nosniff`, so a file can't run as a web page.
+- **Kept in the database** (as Request Hub does): one backup covers everything, there's no
+  upload folder to secure or forget, and access is checked in one place. Fine at this size.
+- **Removing deletes the file** (the uploader or an admin), and the history keeps a line saying
+  who removed which file. A file someone shared by mistake should really be gone.
+
 ### 2026-11-25 — People: admin only, 7-day first password, deactivate instead of delete
 **Decision** (`backend/app/routers/users.py`):
 - **Admin only** (operator's choice), like Request Hub's super admin: role changes decide what

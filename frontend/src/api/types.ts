@@ -217,6 +217,19 @@ export type TicketEvent = {
   /** "internal" = staff only; the employee never receives these. */
   visibility: "public" | "internal";
   created_at: string;
+  /** Files sent with this message (names and sizes only; the file itself is downloaded on demand). */
+  attachments: TicketAttachment[];
+};
+/** A file on a ticket message. GET /api/tickets/{id}/attachments/{attachment_id} downloads it. */
+export type TicketAttachment = {
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  uploaded_by_name: string;
+  created_at: string;
+  /** True for the person who added it, and for admins. */
+  can_remove: boolean;
 };
 /** A question IT support / HR asked an admin about a ticket (staff only). */
 export type TicketConsult = {
@@ -470,7 +483,16 @@ export type CostsResponse = {
   by_model: { model: string; tokens: number; calls: number }[];
 };
 
-// GET /api/admin/audit-log, /api/admin/audit-log/actions (admin)
+/** One page of a long list (GET /api/tickets/paged, /api/admin/audit-log/paged): `page` starts at
+ * 1; `total` is the size of the whole (filtered) list. */
+export type Paged<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+// GET /api/admin/audit-log, /api/admin/audit-log/paged, /api/admin/audit-log/actions (admin)
 export type AuditLogEntry = {
   id: string;
   actor_id: string | null;

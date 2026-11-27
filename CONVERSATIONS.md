@@ -65,15 +65,67 @@ form-driven.
 
 | Request Hub feature | Status | Where it lands in Helpdesk |
 |---------------------|--------|----------------------------|
-| Sign-in throttling + security headers | Done 2026-11-25 (not committed) | `app/login_guard.py`, `main.py` |
-| User administration | Done 2026-11-25 (not committed) | People page, `routers/users.py` |
-| Attachments on tickets | Next | tickets |
-| SLA deadlines + extensions | Planned | tickets, Reports |
-| Page-by-page lists | Planned | Tickets, Audit Log |
-| Team queues / group assignment | Planned (later) | tickets |
+| Sign-in throttling + security headers | Done 2026-11-25, committed in `90dbc10` | `app/login_guard.py`, `main.py` |
+| User administration | Done 2026-11-25, committed in `90dbc10` | People page, `routers/users.py` |
+| Attachments on tickets | Done 2026-11-27 (not committed) | Tickets page, `routers/tickets.py`, `app/ticket_files.py` |
+| SLA deadlines + extensions | Done 2026-11-27 (not committed) | Tickets page, `routers/tickets.py`, `routers/reports.py` |
+| Page-by-page lists | Done 2026-11-27 (not committed) | Tickets page, Audit Log, `components/ui/Pager.tsx` |
+| Team queues / group assignment | Not needed (operator, 2026-11-27: teams are small) | — |
 | Service catalog, cost estimates, deployment pipeline, connect to Request Hub | Not planned (see 2026-11-25 evening) | — |
 
 ---
+
+## 2026-11-27 (evening): Repo layout and #6 decided
+- **Q: separate backend / frontend?** Asked twice. On deployment: Claude suggested separate
+  processes behind one web address (a web server serves the built frontend and forwards /api to
+  the backend). Before running several backend copies, paused approvals (in-memory
+  `MemorySaver`, `agents/graph.py`) and live event queues (`agents/events.py`) must move out of
+  memory, and `FRONTEND_ORIGIN` must be set in production (empty = any site allowed). Not built;
+  CLAUDE.md forbids deployment config. On repos: **keep one repo** (features change both sides
+  together; splitting adds no security or speed). Operator didn't ask to change anything.
+- **#6 team queues / group assignment: not needed** (operator). Teams are small; tickets keep
+  going to the team, auto-assigned to the person with the fewest open tickets.
+- **Request Hub list**: #1–#5 done; #6 dropped. Still listed for later: approval improvements,
+  CC, Ctrl+K command palette (from the 2026-11-25 plan).
+
+## 2026-11-27 (evening): Page-by-page lists built
+- **Asked**: what is #5, in short? Then: "25 rows per page, build it".
+- **Done**: Tickets page and Audit Log show 25 at a time with "Showing 26–50 of 340" and Previous
+  / Next. New `/paged` endpoints; the old ones are untouched because the Overview pages and the
+  side panel count from them. The Overdue filter moved into SQL, one rule shared with Reports.
+  15 new tests, 138 with related files, 16 Chrome checks, axe clean. No migration. Docs
+  updated. Not committed. Demo data checked identical afterwards.
+- **Next**: #6 team queues / group assignment was planned for "later"; the operator decides.
+
+## 2026-11-27 (later): Ticket deadlines built
+- **Asked**: is attaching optional? (Yes: without files a message goes exactly as before.) What is
+  #4, in short? Then: "team can extend, priority change resets deadline, build it".
+- **Claude's reading of "resets"** (said before building): the new priority's time counts from
+  the moment of the change, not from when the ticket was raised.
+- **Done**: migration 0016 (`tickets.due_at`, dump first), `POST /api/tickets/{id}/extend`,
+  priority change restarts the deadline, Reports + Overdue list follow it, "Extend deadline…" on
+  the Tickets page. 15 new tests, 123 with related files, 17 Chrome checks, axe clean. Docs
+  updated. Not committed. Demo data checked identical afterwards.
+- **Next**: #5 page-by-page lists, when the operator says so.
+
+## 2026-11-27: Files on tickets (attachments) built
+- **Asked**: "Do you remember the whole project?" (No, not on its own: Claude rebuilt the picture
+  from its memory notes, this file, `PROGRESS.md` and `git log`. Everything from 2026-11-25 was
+  committed in `90dbc10`.) Then: what are #3 (attachments) and #4 (SLA)? Then: suggest a design
+  for #3. Then: "go with your suggestions and build it very carefully, safely".
+- **Agreed design** (Claude's suggestions, accepted as a whole): files go with a message in the
+  ticket conversation (not in the assistant chat); same people as the ticket can see them, files
+  on internal notes are staff-only; 10 MB per file, 5 per message; pictures, PDF, Word, Excel,
+  text only (no .zip, .exe, .html, .svg); kept in the database; the person who added a file, or
+  an admin, can remove it; the message notification names the files.
+- **Done**: migration 0015 (dump first), backend checks + 3 endpoints, Tickets page (Attach
+  files, previews, Download, Remove with confirm). 23 new backend tests, 165 with the related
+  files, 24 Chrome checks, axe clean, phone width OK. Docs updated. Not committed.
+- **Found while testing**: running `test_password_reset.py` without the demo reset changed
+  demo rows (company accounts, 3 password hashes, test chats). Claude put them back from the
+  dump and compared every table: identical. Noted in `HANDOFF.md`.
+- **Next**: #4 SLA deadlines + extensions, when the operator says so. Still open: who can extend
+  (team or admin only) and whether a priority change resets the deadline.
 
 ## 2026-11-25 (evening): People page (user administration) built
 - **Asked**: go on to the next step (#2 User administration), very carefully.

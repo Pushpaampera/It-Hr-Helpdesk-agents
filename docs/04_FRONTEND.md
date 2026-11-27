@@ -16,7 +16,7 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | `/change-password` | `ChangePassword` | signed in | Choose a new password; forced after signing in with a temporary password. |
 | `/app/overview` | `Overview` | all | Different per role (`pages/dashboard/Overview.tsx` + `components/dashboard/RoleOverviews.tsx`): employee self-service home; IT support queue (`ItSupportOverview`); HR tiles + who's away (`HrOverview`); admin help requests + system health (`AdminHelpRequests`, `AdminHealth`). |
 | `/app/assistant` | `Assistant` | all | Chat with the agent team (`POST /api/chat/stream`, SSE), live agent panel, Markdown answers, voice input + read-aloud, role welcome + side panel. |
-| `/app/tickets` | `Tickets` | all | Role-scoped lists; take, reply, ask an admin, internal notes, resolve; temporary passwords on password tickets. |
+| `/app/tickets` | `Tickets` | all | Role-scoped lists; take, reply, ask an admin, internal notes, resolve; temporary passwords on password tickets; files on messages (Attach files in the message box, picture previews, Download, Remove with a confirm dialog); Extend deadline (staff) and the exact due date; the list is 25 at a time (`Pager`, `/api/tickets/paged`). |
 | `/app/password-resets` | `PasswordResets` | it_support, admin | Company account password resets (`/api/it/accounts`). |
 | `/app/hr-support` | `TalkToHr` | employee, it_support | Private channel to HR (`/api/hr-cases`). |
 | `/app/hr-cases` | `HrCases` | hr | Private Cases (HR only, not admin). |
@@ -29,7 +29,7 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | `/app/reinforcement-lab` | `ReinforcementLab` | admin | The strategy learner's state (`GET /api/bandit/stats`). |
 | `/app/evaluation` | `Evaluation` | admin | Run and inspect the 70-question golden set. |
 | `/app/costs` | `Costs` | admin | Token/$ spend (`GET /api/costs`). |
-| `/app/audit-log` | `AuditLog` | admin | The `audit_log` table. |
+| `/app/audit-log` | `AuditLog` | admin | The `audit_log` table, 25 at a time (`Pager`, `/api/admin/audit-log/paged`). |
 
 ## Structure
 - `src/main.tsx` — React root, wraps `<App>` in `<BrowserRouter>`, imports `design/global.css`.
@@ -105,6 +105,17 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   /api/feedback`.
 - `src/pages/dashboard/Tickets.tsx` (Phase 10) — role-scoped ticket list with status filter
   chips, a detail side panel with the real event timeline, inline staff status/priority edits.
+  Files (2026-11-27): `FilePicker` (Attach files: type / size / count checked before sending, the
+  same limits as `backend/app/ticket_files.py`), `Attachments` / `AttachmentItem` (pictures are
+  fetched with the sign-in token via `apiBlob` and previewed from a temporary blob URL that is
+  released afterwards; Download via `saveBlob`; Remove through `ConfirmModal`).
+  Deadlines (2026-11-27): "Extend deadline…" form in `ManageControls` (`EXTEND_OPTIONS` 4 hours
+  to 90 days, previews the new date or warns that it's still in the past, reason required),
+  `dueDate()` shows the exact deadline next to "Due in …" for staff.
+  Pages (2026-11-27): the list loads `/api/tickets/paged` (25 at a time); a new scope or status
+  filter goes back to page 1; if a change empties the last page it moves to the new last page.
+- `src/components/ui/Pager.tsx` (2026-11-27) — "Showing 26–50 of 340" (announced to screen
+  readers) with Previous / Next and "Page 2 of 14", shown under a long list (Tickets, Audit Log).
 - `src/pages/dashboard/Approvals.tsx` (Phase 10) — approval list by status, decide
   (approve/reject) via `POST /api/approvals/{id}/decide`.
 - `src/pages/dashboard/Team.tsx` (Phase 10) — a manager's direct reports as cards, each showing

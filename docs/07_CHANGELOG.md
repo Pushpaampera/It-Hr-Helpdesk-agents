@@ -1,5 +1,123 @@
 # 07 — Changelog
 
+### 2026-11-27 (evening) — Page-by-page lists: Tickets and Audit Log, 25 at a time
+- **Why**: Request Hub gap #5. The Tickets page loaded every ticket at once (slow once real use
+  builds up months of tickets) and the Audit Log showed only the newest 200, so older entries
+  couldn't be reached. Operator's choice: 25 rows per page.
+- **Backend**: new `GET /api/tickets/paged` and `GET /api/admin/audit-log/paged` (`?page=`, plus
+  the same filters as before) return `{items, total, page, page_size}`, newest first. The
+  existing `GET /api/tickets` and `GET /api/admin/audit-log` are unchanged (the Overview pages,
+  the assistant's side panel and the admin overview still count from them). The ticket filters
+  moved into `_list_filter`, shared by both lists. The "Overdue" filter is now done in SQL
+  (it was done in Python after loading every ticket, which can't work page by page):
+  `agents/ticketing.py` has `DUE_SQL` / `OVERDUE_SQL`, the same rule as `_sla`, and
+  `routers/reports.py` now imports it instead of its own copy, so the Tickets page and Reports
+  still can't disagree.
+- **Frontend**: new `components/ui/Pager.tsx` ("Showing 26–50 of 340", Previous / Next, "Page 2
+  of 14"; the count is announced to screen readers). `Tickets.tsx` and `AuditLog.tsx` use the
+  paged endpoints; picking a filter goes back to page 1; if a change empties the last page, it
+  moves back to the new last page. `api/types.ts`: `Paged<T>`.
+- **No migration.**
+- **Tests** `tests/test_paging.py` (new, 15): **15 passed**: for admin, IT support, HR and an
+  employee and with filters (overdue, mine, status, category), the pages together are exactly
+  the full list (no gaps, no repeats, newest first); a page past the end is empty, page 0 is
+  refused; the audit log pages are the whole log; admin only. With the deadline, attachment,
+  ticket visibility, people, reports and health files: **138 passed** (`--noconftest`). 345 tests
+  collected in all. `tsc -b` clean.
+- **Checked in Chrome** with 30 extra test tickets, 16 checks passed: admin's first page holds 25
+  of 41, "Showing 1–25 of 41", Previous disabled on page 1, Next shows the rest and is then
+  disabled, a ticket on page 2 opens and the list stays on page 2, a filter goes back to page 1;
+  Audit Log shows "Showing 1–25 of 25"; Emma's own tickets paged too (dark theme, 390px, no
+  sideways scrolling); IT support Overview still loads. axe WCAG 2.2 AA clean on all three views.
+- **Demo data**: unchanged (test tickets deleted; every table compared with the dump: identical).
+
+### 2026-11-27 (later) — Ticket deadlines: extend with a reason; a priority change restarts them
+- **Why**: Request Hub gap #4. A ticket's deadline came only from its priority (urgent 4 h,
+  high 8 h, medium 24 h, low 72 h after it was raised) and nobody could change it, so a ticket
+  waiting for a good reason (e.g. a part) just showed as overdue. Operator's choices: the team
+  can extend; a priority change resets the deadline (Claude's reading, said before building:
+  the new priority's time counts **from the moment of the change**, so raising an old ticket to
+  urgent doesn't make it overdue at once).
+- **Rules**: the team working the ticket (owning team, assignee, admin) can extend an unfinished
+  ticket by 1 hour to 90 days at a time, with a required reason. Extensions add to the current
+  deadline; the result must be in the future. The employee sees "Deadline extended by 2 days.
+  Reason: …" in the ticket history and gets a bell notification (no email). A priority change
+  sets the deadline to now + the new priority's hours (this replaces any earlier extension) and
+  notes it in the staff-only priority line. Tickets that were never extended or re-prioritised
+  keep exactly the deadline they had.
+- **Migration** `0016_ticket_deadlines.sql`: `tickets.due_at` (NULL = the standard deadline).
+  Applied after a dump to `backups/db-before-ticket-deadlines-20261127-112439.dump`.
+- **Backend** `routers/tickets.py`: `POST /api/tickets/{id}/extend` `{hours, reason}`; `_sla`
+  uses `due_at` when set; the list query returns it; priority changes write it.
+  `routers/reports.py`: overdue uses `COALESCE(t.due_at, standard deadline)`, so Reports, the
+  Tickets page and the Overdue list agree.
+- **Frontend** `pages/dashboard/Tickets.tsx`: "Extend deadline…" next to "Resolve…" (how much
+  more time: 4 hours to 90 days; shows the new deadline, or warns that it would still be in the
+  past; reason the employee sees); staff see the exact deadline date next to "Due in …"; the
+  priority-change message says the deadline restarts; history label "extended the deadline".
+- **Tests** `tests/test_ticket_deadlines.py` (new, 15): **15 passed**; with the attachments,
+  ticket visibility, people, reports and health files: **123 passed** (`--noconftest`, email and
+  AI off). 330 tests collected in all. `tsc -b` clean.
+- **Checked in Chrome**, 17 checks passed: Ivan sees an overdue ticket and its date, "4 hours" is
+  flagged as still in the past and Extend is disabled, "2 days" previews the new date, after
+  extending it's no longer overdue (panel and list) and the history shows the reason; a priority
+  change to high says the deadline restarts and shows "Due in 8h"; dark theme at 390px with no
+  sideways scrolling; Emma sees the reason, has no Extend button, doesn't see the staff-only
+  priority note, and got the bell notification. axe WCAG 2.2 AA clean (light; dark at phone width).
+- **Demo data**: unchanged (test ticket deleted; every table compared with the dump: identical
+  apart from the new migration and the new empty column).
+
+### 2026-11-27 — Files on tickets (attachments)
+- **Why**: Request Hub gap #3. A ticket could only hold text, so an employee couldn't show IT
+  the error on their screen. The operator agreed to Claude's suggestions: files go with a message
+  in the ticket conversation (not in the assistant chat); up to 5 files per message, 10 MB each;
+  a safe list of types; the person who added a file, or an admin, can remove it.
+- **Rules**: anyone who can write a message on a ticket can attach files to it (the employee on
+  their own ticket; the owning team, the assignee and admin), with the same rules as a message
+  (staff can't reply on a finished ticket, only add an internal note; an employee's reply with
+  files reopens a finished ticket). A file has its message's visibility, so a file on an internal
+  note is staff-only: not listed for the employee, and "not found" if they try to download it.
+  Whoever can't see the ticket can't get its files. Allowed: PNG, JPG, GIF, WebP, PDF, Word
+  .docx, Excel .xlsx, .txt / .log / .csv. Each file's contents are checked against its extension
+  (a renamed .exe is refused), Office files with macros are refused, text files can't contain
+  binary. Refused: archives, programs, .html and .svg (both can carry scripts). File names are
+  cleaned (no folders, no control characters, at most 120 characters). The type a file is served
+  with comes from the server's check, never the browser; downloads are always sent as
+  attachments with `nosniff`. One bad file refuses the whole message, and nothing is saved. The
+  bell/email for the message lists the file names (files are never emailed). Removing deletes the
+  file and adds a "removed the file" line to the history (with the message's visibility).
+- **Backend**: new `app/ticket_files.py` (limits, allowed types, content checks, name cleaning).
+  `app/routers/tickets.py`: `POST /api/tickets/{id}/attachments` (multipart: `files`, optional
+  `body`, `kind`), `GET /api/tickets/{id}/attachments/{attachment_id}` (download), `DELETE` of
+  the same (remove). Ticket detail events now carry `attachments` (name, type, size, who added
+  it, `can_remove`; never the contents). The message logic moved unchanged into
+  `_post_message`, shared by `/messages` and `/attachments`; `_event` now returns the new
+  event's id. `seed/generators/demo_data.py`: `reset-demo` empties `ticket_attachments`.
+- **Migration** `0015_ticket_attachments.sql`: new `ticket_attachments` table (files kept in the
+  database, so the normal database backup includes them). Applied to the dev DB after a dump to
+  `backups/db-before-ticket-attachments-20261127-105750.dump`. No new packages.
+- **Frontend** `pages/dashboard/Tickets.tsx`: "Attach files" in the message box for staff and the
+  employee (checks type, size and count straight away; lists chosen files, each can be taken off
+  before sending; a message can be files only). In the thread, pictures show as a small preview
+  (opens full size in a new tab) and every file has Download; Remove (with a confirm dialog) for
+  the person who added it and admins. `api/client.ts`: `apiUploadFiles`, `apiBlob`, `saveBlob`.
+  `api/types.ts`: `TicketAttachment`, `TicketEvent.attachments`.
+- **Tests** `tests/test_ticket_attachments.py` (new, 23): **23 passed**; with the ticket
+  visibility, people, password reset, reports and health files: **165 passed** (`--noconftest`,
+  with email and the AI switched off by environment variables). 315 tests collected in all; the
+  full suite wasn't run (it resets the demo data). `tsc -b` clean.
+- **Checked in Chrome** (playwright-core, headless) on the running app, 24 checks passed: Emma
+  attaches a screenshot + PDF with a message (a .exe and an 11 MB file refused straight away;
+  a chosen file taken off before sending), preview shows, Download saves the same bytes under
+  the same name; Ivan sees her files but can't remove them, adds an internal note with a .log
+  (dark theme); Emma doesn't see the staff file, removes her PDF through the confirm dialog and
+  the history says so; 390px phone width with no sideways scrolling. axe WCAG 2.2 AA: no
+  violations on the message box, the ticket with files (light and dark) and the confirm dialog.
+- **Demo data**: unchanged. The test ticket was deleted. Running the older password-reset tests
+  without the demo reset had changed some demo rows (company accounts, password hashes, test
+  chats); those were put back from the dump, and every table was compared with it afterwards:
+  identical apart from the new migration's record.
+
 ### 2026-11-25 (evening) — People page: admins add, edit, deactivate and reactivate people
 - **Why**: Request Hub gap #2 (PM's list). New employees could only be added directly in the
   database. The operator chose: admin only; a new person's first password works for 7 days.

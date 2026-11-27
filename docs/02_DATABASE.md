@@ -21,11 +21,11 @@ employees, 1 IT support, 1 HR, 1 admin, password `Demo@1234` (bcrypt-hashed). Th
 48-person random seed described elsewhere in this file is historical.
 
 > **Note (2026-11-23):** this file documents the Phase 1 schema (`0001_init.sql`) in detail.
-> Migrations `0002`–`0014` added to it; read each `backend/migrations/*.sql` file and its
+> Migrations `0002`–`0016` added to it; read each `backend/migrations/*.sql` file and its
 > `docs/07_CHANGELOG.md` entry for those changes: `0002` confirmation status, `0003` leave undo,
 > `0004` HR cases, `0005` notifications, `0006` email preferences, `0007`/`0008` IT support role,
 > `0009` password reset, `0010` company accounts, `0011` realistic access examples, `0012` leave
-> drafts, `0013` policy management, `0014` sign-in throttling (both below).
+> drafts, `0013` policy management, `0014` sign-in throttling, `0015` ticket files, `0016` ticket deadlines (all below).
 
 ### `audit_log`
 id · actor_id (fk users) · action · target_type · target_id · detail (jsonb) · ip · ts ·
@@ -63,6 +63,20 @@ id · email (lower-cased, as typed; the account may not exist) · ip · created_
 `(email, created_at)`, `(ip, created_at)`. One row per failed sign-in (`app/login_guard.py`); a
 successful sign-in deletes that email's rows, rows older than a day are deleted as new ones
 arrive, and `reset-demo` empties it.
+
+### `ticket_attachments` (migration `0015`)
+id · ticket_id (fk tickets, cascade) · event_id (fk ticket_events, cascade: the message the file
+was sent with, whose `visibility` the file shares) · uploaded_by (fk users, set null) ·
+uploaded_by_name · filename (cleaned by the server) · content_type (set by the server from its
+own check, never the browser's) · size_bytes (> 0) · data (bytea, the file itself, at most
+10 MB) · created_at. Indexes: `ticket_id`, `event_id`. Rules in `app/ticket_files.py` and
+`routers/tickets.py`; removing a file deletes its row; `reset-demo` empties it.
+
+### `tickets.due_at` (migration `0016`)
+The ticket's own deadline, set when the team extends it or the priority changes (now + the new
+priority's hours). NULL = the standard deadline, `created_at` + `SLA_HOURS[priority]`
+(`agents/ticketing.py`). Readers use `COALESCE(due_at, standard)`: `routers/tickets.py::_sla`
+and `routers/reports.py::OVERDUE_SQL`.
 
 ## Conversations and runs
 ### `conversations`

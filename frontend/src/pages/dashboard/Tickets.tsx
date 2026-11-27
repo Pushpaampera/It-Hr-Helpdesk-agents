@@ -8,19 +8,26 @@
  * conversation behind it, and lets them: take it, change status / priority / assignee, reply to or
  * ask the employee, write an internal note, ask an admin for help, and resolve it with a note of
  * what fixed it. Admins answer those questions. `?ticket=<id>` opens a ticket directly (links in
- * notifications use it). */
-import { useEffect, useMemo, useState } from "react";
+ * notifications use it).
+ *
+ * Files: whoever can write a message can attach up to 5 files to it (pictures, PDF, Word, Excel,
+ * text; 10 MB each; the server checks them again). Pictures show as small previews, other files as
+ * a card with Download. The person who added a file, or an admin, can remove it. */
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Download, FileText, Paperclip, Trash2, X } from "lucide-react";
 
-import { apiGet, apiPatch, apiPost } from "../../api/client";
+import { apiBlob, apiDelete, apiGet, apiPatch, apiPost, apiUploadFiles, saveBlob } from "../../api/client";
 import type {
-  AgentEventPayload, Role, RunEventsResponse, StaffMember, TemporaryPasswordResponse, TicketDetail, TicketEvent,
-  TicketSummary,
+  AgentEventPayload, Paged, Role, RunEventsResponse, StaffMember, TemporaryPasswordResponse, TicketAttachment,
+  TicketDetail, TicketEvent, TicketSummary,
 } from "../../api/types";
 import AgentAvatar from "../../components/ui/AgentAvatar";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
+import ConfirmModal from "../../components/ui/ConfirmModal";
 import InfoBanner from "../../components/ui/InfoBanner";
+import Pager from "../../components/ui/Pager";
 import Panel from "../../components/ui/Panel";
 import DashboardHeader from "../../components/dashboard/DashboardHeader";
 import { AGENTS, isAgentKey } from "../../design/agents";
@@ -59,7 +66,15 @@ const SCOPES: { key: string; label: string; roles: Role[] }[] = [
   { key: "asked", label: "Asked for my help", roles: ["admin"] },
 ];
 
+// The same limits the server enforces (backend/app/ticket_files.py), checked here first so people
+// hear about a problem before they send.
+const MAX_FILES = 5;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const FILE_TYPES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".docx", ".xlsx", ".txt", ".log", ".csv"];
+
 const nice = (s: string) => s.replace(/_/g, " ");
+const fileSize = (bytes: number) =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 const question = (summary: string) => summary.match(/"([^"]+)"/)?.[1] ?? summary;
 
 function statusTone(status: string): "success" | "warning" | "danger" | "info" {
@@ -85,6 +100,18 @@ function statusLabel(t: TicketSummary, viewerIsRequester: boolean): string {
   return nice(t.status);
 }
 
+/** The deadline as a date and time, e.g. "Fri 28 Nov, 10:00". */
+function dueDate(iso: string): string {
+  return new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+// How much more time "Extend deadline" offers (the server allows 1 hour to 90 days at a time).
+const EXTEND_OPTIONS: { hours: number; label: string }[] = [
+  { hours: 4, label: "4 hours" }, { hours: 8, label: "8 hours" }, { hours: 24, label: "1 day" },
+  { hours: 48, label: "2 days" }, { hours: 72, label: "3 days" }, { hours: 168, label: "1 week" },
+  { hours: 336, label: "2 weeks" }, { hours: 720, label: "30 days" }, { hours: 2160, label: "90 days" },
+];
+
 function dueText(t: TicketSummary): string {
   if (t.status === "resolved" || t.status === "closed") return "—";
   const hours = Math.round((new Date(t.due_at).getTime() - Date.now()) / 3600000);
@@ -98,7 +125,8 @@ export default function Tickets() {
   const isStaff = STAFF_ROLES.includes(role);
   const [params, setParams] = useSearchParams();
 
-  const [tickets, setTickets] = useState<TicketSummary[] | null>(null);
+  const [list, setList] = useState<Paged<TicketSummary> | null>(null);
+  const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [scope, setScope] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -111,20 +139,30 @@ export default function Tickets() {
     setParams(next, { replace: true });
   }
 
+  /** Loads the current page (25 tickets). If a change emptied it (e.g. the last ticket on the last
+   * page was resolved while filtering by "open"), it moves back to the new last page. */
   function load() {
     const qs = new URLSearchParams();
     if (statusFilter) qs.set("status", statusFilter);
     if (scope) qs.set("scope", scope);
-    const q = qs.toString();
-    apiGet<TicketSummary[]>(`/tickets${q ? `?${q}` : ""}`)
-      .then(setTickets)
+    qs.set("page", String(page));
+    apiGet<Paged<TicketSummary>>(`/tickets/paged?${qs}`)
+      .then((res) => {
+        if (res.items.length === 0 && res.total > 0 && page > 1) setPage(Math.ceil(res.total / res.page_size));
+        else setList(res);
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load tickets"));
   }
 
-  useEffect(load, [statusFilter, scope]);
+  useEffect(load, [statusFilter, scope, page]);
+
+  // A new filter starts again from page 1.
+  const pickScope = (key: string) => { setScope(key); setPage(1); };
+  const pickStatus = (key: string) => { setStatusFilter(key); setPage(1); };
 
   if (error) return <Panel style={{ padding: "var(--space-5)", color: "var(--danger)" }}>{error}</Panel>;
-  if (!tickets) return <Panel style={{ padding: "var(--space-5)" }}>Loading...</Panel>;
+  if (!list) return <Panel style={{ padding: "var(--space-5)" }}>Loading...</Panel>;
+  const tickets = list.items;
   const copy = TICKET_COPY[role];
   // With a ticket open, the list keeps only the columns needed to pick the next one.
   const compact = !!selectedId;
@@ -138,14 +176,14 @@ export default function Tickets() {
       {isStaff && (
         <div role="group" aria-label="Which tickets" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
           {SCOPES.filter((s) => s.roles.includes(role)).map((s) => (
-            <FilterChip key={s.key || "all"} label={s.label} active={scope === s.key} onClick={() => setScope(s.key)} />
+            <FilterChip key={s.key || "all"} label={s.label} active={scope === s.key} onClick={() => pickScope(s.key)} />
           ))}
         </div>
       )}
       <div role="group" aria-label="Status" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)", flexWrap: "wrap" }}>
-        <FilterChip label="Any status" active={statusFilter === ""} onClick={() => setStatusFilter("")} />
+        <FilterChip label="Any status" active={statusFilter === ""} onClick={() => pickStatus("")} />
         {STATUSES.map((s) => (
-          <FilterChip key={s} label={nice(s)} active={statusFilter === s} onClick={() => setStatusFilter(s)} />
+          <FilterChip key={s} label={nice(s)} active={statusFilter === s} onClick={() => pickStatus(s)} />
         ))}
       </div>
 
@@ -208,6 +246,7 @@ export default function Tickets() {
               </tbody>
             </table>
           )}
+          {list.total > 0 && <Pager page={list.page} pageSize={list.page_size} total={list.total} onPage={setPage} label="Ticket pages" />}
         </Panel>
 
         {selectedId && (
@@ -319,7 +358,10 @@ function TicketDetailPanel({ ticketId, onClose, onUpdated }: { ticketId: string;
         <Badge label={statusLabel(ticket, permissions.is_requester && !manage)} tone={statusTone(ticket.status)} />
         <Badge label={`${ticket.priority} priority`} tone={priorityTone(ticket.priority)} />
         {permissions.staff_view && !finished && (
-          ticket.overdue ? <Badge label={dueText(ticket)} tone="danger" /> : <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>Due {dueText(ticket)}</span>
+          <>
+            {ticket.overdue ? <Badge label={dueText(ticket)} tone="danger" /> : <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>Due {dueText(ticket)}</span>}
+            <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>({dueDate(ticket.due_at)})</span>
+          </>
         )}
       </div>
       <p style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", marginTop: "var(--space-2)" }}>
@@ -351,7 +393,7 @@ function TicketDetailPanel({ ticketId, onClose, onUpdated }: { ticketId: string;
         <ConsultSection detail={detail} saving={saving} run={run} />
       )}
 
-      <Thread events={detail.events} staffView={permissions.staff_view} />
+      <Thread events={detail.events} staffView={permissions.staff_view} ticketId={ticket.id} saving={saving} run={run} />
 
       <Composer detail={detail} saving={saving} run={run} />
     </Panel>
@@ -479,6 +521,11 @@ function ManageControls({ detail, saving, mineToWork, run }: { detail: TicketDet
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [resolving, setResolving] = useState(false);
   const [resolution, setResolution] = useState("");
+  const [extending, setExtending] = useState(false);
+  const [extraHours, setExtraHours] = useState(24);
+  const [reason, setReason] = useState("");
+  const newDue = new Date(new Date(ticket.due_at).getTime() + extraHours * 3600000);
+  const stillPast = newDue.getTime() <= Date.now();
   const finished = ticket.status === "resolved" || ticket.status === "closed";
   const team = ticket.category === "HR" ? "hr" : "it_support";
 
@@ -508,7 +555,7 @@ function ManageControls({ detail, saving, mineToWork, run }: { detail: TicketDet
         </label>
         <label style={labelStyle}>
           Priority
-          <select value={ticket.priority} disabled={saving} onChange={(e) => patch({ priority: e.target.value }, `Priority changed to ${e.target.value}.`)} style={fieldStyle}>
+          <select value={ticket.priority} disabled={saving} onChange={(e) => patch({ priority: e.target.value }, `Priority changed to ${e.target.value}. The deadline restarts from now.`)} style={fieldStyle}>
             {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </label>
@@ -527,7 +574,42 @@ function ManageControls({ detail, saving, mineToWork, run }: { detail: TicketDet
       {!finished && (
         <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap", marginTop: "var(--space-3)" }}>
           <Button disabled={saving} onClick={() => setResolving(true)}>Resolve…</Button>
+          <Button variant="ghost" disabled={saving} onClick={() => setExtending(true)}>Extend deadline…</Button>
         </div>
+      )}
+
+      {extending && !finished && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await run(() => apiPost<TicketDetail>(`/tickets/${ticket.id}/extend`, { hours: extraHours, reason }), "Deadline extended. The employee was told why.")) {
+              setExtending(false);
+              setReason("");
+            }
+          }}
+          style={{ ...box, marginTop: "var(--space-3)", display: "grid", gap: "var(--space-2)" }}
+        >
+          <label style={labelStyle}>
+            How much more time?
+            <select value={extraHours} onChange={(e) => setExtraHours(Number(e.target.value))} style={fieldStyle}>
+              {EXTEND_OPTIONS.map((o) => <option key={o.hours} value={o.hours}>{o.label}</option>)}
+            </select>
+          </label>
+          <p style={{ margin: 0, color: stillPast ? "var(--danger)" : "var(--text-secondary)" }}>
+            {stillPast
+              ? `That would still be in the past (${dueDate(newDue.toISOString())}). Please choose more time.`
+              : `New deadline: ${dueDate(newDue.toISOString())}`}
+          </p>
+          <label style={labelStyle}>
+            Why does it need more time? (the employee will see this)
+            <textarea required value={reason} onChange={(e) => setReason(e.target.value)} rows={2} style={fieldStyle}
+              placeholder="e.g. Waiting for a replacement part from the supplier." />
+          </label>
+          <div style={{ display: "flex", gap: "var(--space-2)" }}>
+            <Button type="submit" disabled={saving || !reason.trim() || stillPast}>Extend deadline</Button>
+            <Button variant="ghost" onClick={() => setExtending(false)}>Cancel</Button>
+          </div>
+        </form>
       )}
 
       {resolving && (
@@ -623,11 +705,14 @@ const EVENT_LABEL: Record<string, string> = {
   created: "raised the ticket", assigned: "assignment", message: "replied", question: "asked a question",
   employee_reply: "replied", internal_note: "internal note", resolved: "resolved it", reopened: "reopened it",
   status_change: "status", priority_change: "priority", transferred: "moved the ticket", note: "note",
-  consult_asked: "asked an admin", consult_answered: "answered",
+  consult_asked: "asked an admin", consult_answered: "answered", attachment_removed: "removed a file",
+  deadline_extended: "extended the deadline",
 };
 const CONVERSATION_TYPES = new Set(["message", "question", "employee_reply"]);
 
-function Thread({ events, staffView }: { events: TicketEvent[]; staffView: boolean }) {
+function Thread({ events, staffView, ticketId, saving, run }: {
+  events: TicketEvent[]; staffView: boolean; ticketId: string; saving: boolean; run: RunFn;
+}) {
   return (
     <>
       <h3 style={sectionTitle}>Updates and messages</h3>
@@ -648,6 +733,7 @@ function Thread({ events, staffView }: { events: TicketEvent[]; staffView: boole
                 {internal && staffView && <Badge label="staff only" tone="warning" />}
               </div>
               {e.note && <div style={{ color: isMessage ? "var(--text-primary)" : "var(--text-muted)", whiteSpace: "pre-wrap", marginTop: 2 }}>{e.note}</div>}
+              {e.attachments.length > 0 && <Attachments ticketId={ticketId} files={e.attachments} saving={saving} run={run} />}
               <div style={{ color: "var(--text-muted)" }}>{new Date(e.created_at).toLocaleString()}</div>
             </li>
           );
@@ -657,14 +743,186 @@ function Thread({ events, staffView }: { events: TicketEvent[]; staffView: boole
   );
 }
 
+const iconButton: React.CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.8125rem", padding: "var(--space-1) var(--space-3)" };
+
+/** The files sent with one message. */
+function Attachments({ ticketId, files, saving, run }: { ticketId: string; files: TicketAttachment[]; saving: boolean; run: RunFn }) {
+  return (
+    <ul aria-label="Attached files" style={{ listStyle: "none", margin: "var(--space-2) 0", padding: 0, display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
+      {files.map((f) => <AttachmentItem key={f.id} ticketId={ticketId} file={f} saving={saving} run={run} />)}
+    </ul>
+  );
+}
+
+/** One file: a picture shows as a small preview (opens full size in a new tab); anything else is a
+ * card with its name and size. Download for both; Remove for the person who added it and admins. */
+function AttachmentItem({ ticketId, file, saving, run }: { ticketId: string; file: TicketAttachment; saving: boolean; run: RunFn }) {
+  const path = `/tickets/${ticketId}/attachments/${file.id}`;
+  const isImage = file.content_type.startsWith("image/");
+  const [preview, setPreview] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+
+  // Pictures are fetched with the person's sign-in (an <img src> can't send it) and shown from a
+  // temporary in-browser link, released again when the preview goes away.
+  useEffect(() => {
+    if (!isImage) return;
+    let url: string | null = null;
+    let cancelled = false;
+    apiBlob(path)
+      .then((blob) => {
+        if (cancelled) return;
+        url = URL.createObjectURL(blob);
+        setPreview(url);
+      })
+      .catch(() => { if (!cancelled) setProblem("The preview couldn't be loaded."); });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [path, isImage]);
+
+  async function download() {
+    setProblem(null);
+    try {
+      saveBlob(await apiBlob(path), file.filename);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "The file couldn't be downloaded.");
+    }
+  }
+
+  async function remove() {
+    if (await run(() => apiDelete<TicketDetail>(path), `“${file.filename}” was removed.`)) setConfirming(false);
+  }
+
+  return (
+    <li style={{ ...box, padding: "var(--space-2)", display: "grid", gap: "var(--space-2)", maxWidth: 260 }}>
+      {isImage && preview && (
+        <a href={preview} target="_blank" rel="noopener noreferrer" aria-label={`Open ${file.filename} full size (new tab)`}
+          style={{ display: "block", minHeight: 44 }}>
+          <img src={preview} alt={file.filename}
+            style={{ display: "block", maxWidth: "100%", maxHeight: 140, objectFit: "contain", borderRadius: "var(--radius-sm)" }} />
+        </a>
+      )}
+      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", minWidth: 0 }}>
+        <FileText size={18} aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-muted)" }} />
+        <span style={{ minWidth: 0 }}>
+          <span title={file.filename} style={{ display: "block", fontWeight: 600, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {file.filename}
+          </span>
+          <span style={{ color: "var(--text-muted)" }}>{fileSize(file.size_bytes)}</span>
+        </span>
+      </div>
+      <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+        <Button variant="ghost" onClick={download} aria-label={`Download ${file.filename}`} style={iconButton}>
+          <Download size={16} aria-hidden="true" /> Download
+        </Button>
+        {file.can_remove && (
+          <Button variant="ghost" disabled={saving} onClick={() => setConfirming(true)} aria-label={`Remove ${file.filename}`} style={iconButton}>
+            <Trash2 size={16} aria-hidden="true" /> Remove
+          </Button>
+        )}
+      </div>
+      {problem && <p role="alert" style={{ margin: 0, color: "var(--danger)" }}>{problem}</p>}
+      {confirming && (
+        <ConfirmModal
+          title="Remove this file?"
+          description={<>“{file.filename}” will be deleted from this ticket for everyone. The ticket's history will show that you removed it.</>}
+          confirmLabel="Remove file"
+          confirmVariant="danger"
+          busy={saving}
+          onConfirm={remove}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </li>
+  );
+}
+
+/** "Attach files" for the message box: checks type, size and count straight away, lists the
+ * chosen files, and lets each be taken off again before sending. */
+function FilePicker({ files, onChange, disabled }: { files: File[]; onChange: (files: File[]) => void; disabled: boolean }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (files.length === 0) setProblem(null);
+  }, [files.length]);
+
+  function add(list: FileList | null) {
+    if (!list) return;
+    const next = [...files];
+    const problems = new Set<string>();
+    for (const f of Array.from(list)) {
+      const dot = f.name.lastIndexOf(".");
+      const ext = dot >= 0 ? f.name.slice(dot).toLowerCase() : "";
+      if (!FILE_TYPES.includes(ext)) problems.add(`“${f.name}” can't be attached: only pictures, PDF, Word, Excel or text files.`);
+      else if (f.size === 0) problems.add(`“${f.name}” is empty.`);
+      else if (f.size > MAX_FILE_BYTES) problems.add(`“${f.name}” is bigger than 10 MB.`);
+      else if (next.some((x) => x.name === f.name && x.size === f.size)) continue;
+      else if (next.length >= MAX_FILES) problems.add(`You can attach up to ${MAX_FILES} files at a time.`);
+      else next.push(f);
+    }
+    onChange(next);
+    setProblem(problems.size ? Array.from(problems).join(" ") : null);
+    if (inputRef.current) inputRef.current.value = ""; // so the same file can be chosen again
+  }
+
+  return (
+    <div style={{ display: "grid", gap: "var(--space-2)" }}>
+      <input ref={inputRef} type="file" multiple accept={FILE_TYPES.join(",")} hidden onChange={(e) => add(e.target.files)} />
+      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", flexWrap: "wrap" }}>
+        <Button variant="ghost" disabled={disabled || files.length >= MAX_FILES} onClick={() => inputRef.current?.click()} style={iconButton}>
+          <Paperclip size={16} aria-hidden="true" /> Attach files
+        </Button>
+        <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+          Up to {MAX_FILES} files, 10 MB each: pictures, PDF, Word, Excel or text.
+        </span>
+      </div>
+      {files.length > 0 && (
+        <ul aria-label="Files to send" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-1)" }}>
+          {files.map((f, i) => (
+            <li key={`${f.name}-${f.size}-${i}`} style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", fontSize: "0.8125rem" }}>
+              <FileText size={16} aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-muted)" }} />
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{f.name}</span>
+              <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{fileSize(f.size)}</span>
+              <button
+                type="button"
+                onClick={() => onChange(files.filter((_, j) => j !== i))}
+                disabled={disabled}
+                aria-label={`Take off ${f.name}`}
+                style={{
+                  display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, flexShrink: 0,
+                  background: "none", border: "none", color: "var(--text-secondary)", cursor: disabled ? "not-allowed" : "pointer",
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {problem && <p role="alert" style={{ margin: 0, fontSize: "0.8125rem", color: "var(--danger)" }}>{problem}</p>}
+    </div>
+  );
+}
+
 /** Staff: reply, ask the employee a question, or write an internal note. Employee: reply (which
- * answers a question, or reopens a resolved ticket). */
+ * answers a question, or reopens a resolved ticket). Either can attach files to the message. */
 function Composer({ detail, saving, run }: { detail: TicketDetail; saving: boolean; run: RunFn }) {
   const { ticket, permissions } = detail;
   const [text, setText] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const finished = ticket.status === "resolved" || ticket.status === "closed";
+  const ready = !!text.trim() || files.length > 0;
   const send = async (kind: "reply" | "question" | "internal", done: string) => {
-    if (await run(() => apiPost<TicketDetail>(`/tickets/${ticket.id}/messages`, { body: text, kind }), done)) setText("");
+    const action = files.length > 0
+      ? () => apiUploadFiles<TicketDetail>(`/tickets/${ticket.id}/attachments`, files, { body: text, kind })
+      : () => apiPost<TicketDetail>(`/tickets/${ticket.id}/messages`, { body: text, kind });
+    if (await run(action, done)) {
+      setText("");
+      setFiles([]);
+    }
   };
 
   if (permissions.can_manage) {
@@ -675,14 +933,15 @@ function Composer({ detail, saving, run }: { detail: TicketDetail; saving: boole
           <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} style={fieldStyle}
             placeholder={finished ? "The ticket is finished — only internal notes can be added." : "Write to the employee, or a note for your team"} />
         </label>
+        <FilePicker files={files} onChange={setFiles} disabled={saving} />
         <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
           {!finished && !permissions.is_requester && (
             <>
-              <Button disabled={saving || !text.trim()} onClick={() => send("reply", "Reply sent. The employee was notified.")}>Reply to employee</Button>
-              <Button variant="ghost" disabled={saving || !text.trim()} onClick={() => send("question", "Question sent. The ticket now waits for their answer.")}>Ask employee a question</Button>
+              <Button disabled={saving || !ready} onClick={() => send("reply", "Reply sent. The employee was notified.")}>Reply to employee</Button>
+              <Button variant="ghost" disabled={saving || !ready} onClick={() => send("question", "Question sent. The ticket now waits for their answer.")}>Ask employee a question</Button>
             </>
           )}
-          <Button variant="ghost" disabled={saving || !text.trim()} onClick={() => send("internal", "Internal note saved (staff only).")}>Add internal note</Button>
+          <Button variant="ghost" disabled={saving || !ready} onClick={() => send("internal", "Internal note saved (staff only).")}>Add internal note</Button>
         </div>
       </div>
     );
@@ -699,7 +958,8 @@ function Composer({ detail, saving, run }: { detail: TicketDetail; saving: boole
         {waitingOnMe ? "Answer their question" : finished ? "Still not fixed? Tell us what's happening" : "Add more details"}
         <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} style={fieldStyle} />
       </label>
-      <Button type="submit" disabled={saving || !text.trim()}>{finished ? "Reopen with this message" : "Send"}</Button>
+      <FilePicker files={files} onChange={setFiles} disabled={saving} />
+      <Button type="submit" disabled={saving || !ready}>{finished ? "Reopen with this message" : "Send"}</Button>
     </form>
   );
 }

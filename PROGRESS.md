@@ -6,18 +6,69 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
-## RESUME HERE (2026-11-25, evening): People page (user administration) built, NOT yet committed
+## RESUME HERE (2026-11-27, evening): page-by-page lists built, NOT yet committed
+- **New**: Request Hub gap #5. The Tickets page and the Audit Log show 25 rows at a time with
+  "Showing 26–50 of 340" and Previous / Next (new `/api/tickets/paged`,
+  `/api/admin/audit-log/paged`; the old list endpoints are unchanged). The Overdue filter now runs
+  in SQL, sharing one rule with Reports. No migration. Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed**: new `components/ui/Pager.tsx`, `tests/test_paging.py`; edited
+  `agents/ticketing.py`, `routers/tickets.py`, `routers/admin.py`, `routers/reports.py`,
+  `api/types.ts`, `pages/dashboard/Tickets.tsx`, `pages/dashboard/AuditLog.tsx` and the docs.
+  Plus all of the deadlines and attachments work below.
+- **Tests**: 15 new passed; 138 with the related files (`--noconftest`). 16 Chrome checks + axe
+  clean. 345 tests in all; full suite not run (it resets demo data).
+- **Decided**: #6 team queues / group assignment is not needed (operator, 2026-11-27). The
+  Request Hub list is done (#1–#5). Possible later: approval improvements, CC, Ctrl+K.
+- **Next**: operator to choose. Open items: hide the demo sign-in buttons for company use;
+  paused approvals are in memory (lost on restart); 30-real-question quality pass.
+
+## 2026-11-27 (later): ticket deadlines built, NOT yet committed
+- **New**: Request Hub gap #4. The team working a ticket can extend its deadline (1 hour to 90
+  days, reason required; the employee sees the reason and gets a bell notification). Changing a
+  ticket's priority restarts its deadline from that moment. Reports and the Overdue list follow
+  the same deadline. Details: `docs/07_CHANGELOG.md`.
+- **Migration 0016 is applied to the dev DB** (dump first:
+  `backups/db-before-ticket-deadlines-20261127-112439.dump`).
+- **Not yet committed**: new `migrations/0016_ticket_deadlines.sql`,
+  `tests/test_ticket_deadlines.py`; edited `routers/tickets.py`, `routers/reports.py`,
+  `pages/dashboard/Tickets.tsx` and the docs. Plus all of the attachments work below.
+- **Tests**: 15 new passed; 123 with the related files (`--noconftest`). 17 Chrome checks + axe
+  clean. 330 tests in all; full suite not run (it resets demo data).
+- **Next**: Request Hub gap #5, page-by-page lists (operator to confirm).
+
+## 2026-11-27: files on tickets (attachments) built, NOT yet committed
+- **New**: files on ticket messages (Request Hub gap #3). Whoever can write on a ticket can
+  attach up to 5 files per message (10 MB each; pictures, PDF, Word, Excel, text; contents
+  checked). A file on an internal note is staff-only. Pictures preview, every file has Download;
+  the person who added it or an admin can remove it. Details: `docs/07_CHANGELOG.md`.
+- **Migration 0015 is applied to the dev DB** (dump first:
+  `backups/db-before-ticket-attachments-20261127-105750.dump`).
+- **Not yet committed** (the operator commits manually): new `app/ticket_files.py`,
+  `migrations/0015_ticket_attachments.sql`, `tests/test_ticket_attachments.py`; edited
+  `routers/tickets.py`, `seed/generators/demo_data.py`, `frontend/src/api/client.ts`,
+  `api/types.ts`, `pages/dashboard/Tickets.tsx` and the docs (+ `CONVERSATIONS.md`).
+- **Tests**: `test_ticket_attachments.py` 23 passed; 165 passed with the related files
+  (`--noconftest`). 24 Chrome checks + axe clean. 315 tests in all; full suite not run (it
+  resets demo data).
+- **Committed since the last entry**: everything from 2026-11-25 (policies, IT/HR policy split,
+  one sign-in per browser, sign-in security, People page) is in `90dbc10`. The "NOT yet
+  committed" notes in the entries below are out of date.
+- **Still open**: hide the sign-in page's demo buttons for company use; 30-real-question
+  answer-quality pass (from 2026-11-04).
+- **Next**: Request Hub gap #4, SLA deadlines + extensions (operator to confirm).
+
+## 2026-11-25 (evening): People page (user administration) built (committed in `90dbc10`)
 - **New**: admin-only People page (`/app/people`, `backend/app/routers/users.py`): add people
   (7-day temporary password shown once; standard leave balances), edit details and role,
   deactivate / reactivate (open tickets and HR cases go back to the queue). No migration.
-- **Not yet committed**: new `routers/users.py`, `tests/test_users.py`, `pages/dashboard/People.tsx`,
+- **Not yet committed** (out of date, see above): new `routers/users.py`, `tests/test_users.py`, `pages/dashboard/People.tsx`,
   `components/people/PersonForm.tsx`; edited `main.py`, `routes.tsx`, `navItems.ts`, `api/types.ts`,
   `PasswordResets.tsx` and the docs. (Plus the blocks below, if not committed yet.)
 - **Tests**: `test_users.py` 8 passed; 50 passed with the related files (`--noconftest`).
   Full 292-test suite not run (it resets demo data).
 - **Next**: Request Hub gap #3, attachments on tickets (operator to confirm).
 
-## 2026-11-25 (evening): sign-in security added, NOT yet committed
+## 2026-11-25 (evening): sign-in security added (committed in `90dbc10`)
 - **New**: sign-in throttling (5 wrong passwords per account / 20 per computer in 15 minutes),
   same answer time for unknown emails, security headers, production mode (`APP_ENV=production`:
   refuses a weak `JWT_SECRET`, hides /docs, HTTPS only). Details: `docs/07_CHANGELOG.md`.
@@ -32,7 +83,7 @@ How the docs fit together:
   (flagged, not changed). Next planned: User administration (#2).
 - **Next step**: operator review + commit.
 
-## 2026-11-25 (later): Company Policies management built, NOT yet committed
+## 2026-11-25 (later): Company Policies management built (committed in `90dbc10`)
 - **New**: HR and IT support add, update and remove their own policies on Company Policies
   (`/app/kb`, `backend/app/routers/policies.py`); admin manages both; employees unchanged.
   Upload a PDF / Word / .txt / .md file or type the text; update by adding to it or replacing it;

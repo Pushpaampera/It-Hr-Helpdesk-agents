@@ -1,7 +1,7 @@
 # HANDOFF.md — what the project is right now
 
-**Last updated: 2026-11-25** (Company Policies management added, not yet committed; see
-`docs/07_CHANGELOG.md`. Before that, checked against the code at `0a9af2e` + Reports `988ada7`).
+**Last updated: 2026-11-27** (files on tickets, ticket deadlines and page-by-page lists added, not yet committed; see
+`docs/07_CHANGELOG.md`. Everything before that is committed, up to `90dbc10`).
 
 This file is the **current-state snapshot**: what exists today, who can do what, how to run it.
 It is rewritten, not appended to, whenever something it describes changes.
@@ -79,6 +79,15 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
   and a high-priority IT ticket. IT support / admin can reset from the Password Resets page.
 - **Payslips**: "show my payslip for October" shows gross, deductions and net pay (own only).
 - **Tickets**: role-scoped lists, take / reply / ask an admin / resolve, internal notes.
+  **Files**: up to 5 per message (10 MB each; pictures, PDF, Word .docx, Excel .xlsx,
+  .txt/.log/.csv; contents checked, so a renamed program is refused). A file on an internal note
+  is staff-only. Pictures preview; Download for all; the person who added a file or an admin can
+  remove it. Kept in the database (`ticket_attachments`), so the DB backup includes them.
+  **Deadlines**: due urgent 4 h / high 8 h / medium 24 h / low 72 h after the ticket was raised.
+  The team can extend (1 hour to 90 days, reason the employee sees); changing the priority
+  restarts the deadline from that moment. Reports and the Overdue list use the same deadline.
+  **Pages**: the Tickets list shows 25 at a time ("Showing 26–50 of 340", Previous / Next); a
+  new filter starts at page 1. The Audit Log is paged the same way, so every entry is reachable.
 - **Talk to HR / Private Cases**: confidential channel; only HR can read cases.
 - **Notifications + email**: bell in the app; plain emails for important events (leave and
   access decisions, reset codes). Email is off when `SMTP_HOST` is empty.
@@ -113,11 +122,11 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
 ```bash
 cd backend
 poetry install
-poetry run migrate        # applies backend/migrations/*.sql in order (now 0001-0014)
+poetry run migrate        # applies backend/migrations/*.sql in order (now 0001-0016)
 poetry run reset-demo     # restore the small demo data set (do this before a demo)
 poetry run refresh-kb     # re-embed only help articles whose text changed
 poetry run dev            # backend on APP_PORT (default 8000)
-poetry run pytest -q      # 292 tests (see warning below); reports only, no reset:
+poetry run pytest -q      # 345 tests (see warning below); reports only, no reset:
                           #   poetry run pytest tests/test_reports.py -q --noconftest
 poetry run eval           # 70-question golden-set evaluation
 
@@ -131,6 +140,12 @@ npx tsc -b --noEmit && npm run build
 - **`pytest` runs against the real dev database and then runs `reset-demo`** (see
   `backend/tests/conftest.py`). Any chats/tickets you created by hand are wiped by a test run.
   Tests always use mock mode and never send real email.
+- **`--noconftest` skips that reset, but also the mock-mode / no-email setup**: run it as
+  `SMTP_HOST= LLM_MOCK_MODE=true poetry run pytest --noconftest ...`. Not every file cleans up
+  after itself without the reset: `test_password_reset.py` and `test_agents_graph.py` leave test
+  chats behind and change demo company accounts / password hashes; `test_ticket_visibility.py`
+  leaves one failed sign-in row (`mark.manager@…`) in `login_attempts`. The other ticket, people,
+  policies, reports, attachment, deadline and paging files clean up after themselves.
 - `.env` at the repo root holds secrets and DB settings. The operator fills it in; never read it
   into chat or docs.
 - **Sign-in is throttled**: 5 wrong passwords for an account (or 20 from one computer) in 15

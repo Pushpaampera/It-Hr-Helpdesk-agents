@@ -132,7 +132,7 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/conversations` | own | — | list of own conversations |
 | GET | `/api/conversations/{id}` | own, or hr/admin | — | `{conversation, messages}` |
 | GET | `/api/tickets` | employee: own; it_support: IT/General + assigned + own; hr: HR + assigned + own; admin: all | `?status=&category=&scope=` (`mine`/`own`/`unassigned`/`asked`/`overdue`) | list of tickets |
-| GET | `/api/tickets/{id}` | same visibility as the list | — | `{ticket, events}` |
+| GET | `/api/tickets/{id}` | same visibility as the list | — | `{ticket, events}`; each event lists its `attachments` (name, type, size, `can_remove`; never the contents) |
 | PATCH | `/api/tickets/{id}` | it_support/hr for their own team's tickets (or assigned to them); admin any | `{status?, priority?, assignee_id?, note?}` | updated `{ticket, events}` |
 | GET | `/api/kb/search` | any; HR and IT support only their own dept (other dept → 403) | `?q=&dept=&strategy=&top_k=` | `{query, strategy, results}` |
 | GET | `/api/kb/compare` | any; same dept rule as search | `?q=&dept=` | `{query, strategies: {name: results}}` |
@@ -163,7 +163,8 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/hr/leave-requests` | hr/admin | `?status=` | list of leave requests |
 | PATCH | `/api/hr/leave-requests/{id}/decide` | hr/admin | `{decision}` | `{id, status}` — approving increments the matching `leave_balances.used_days` |
 | GET | `/api/agents/runs` | admin | `?limit=` | recent `agent_runs` across every user, with requester name |
-| GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` | real `audit_log` rows, most recent first |
+| GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` | real `audit_log` rows, most recent first (the admin Overview's latest few) |
+| GET | `/api/admin/audit-log/paged` | admin | `?page=&action=&actor_id=` | `{items, total, page, page_size: 25}`, newest first: the Audit Log page |
 | GET | `/api/admin/users` | admin | `?q=&role=&state=active\|deactivated\|all` | `{people: [...], departments}`; each person has `first_sign_in_pending` (still on a temporary password) |
 | POST | `/api/admin/users` | admin | `{name, email, role, department, title?, personal_email?}` | `{person, temporary_password, expires_at}` (201): password shown once, works 7 days, must be changed at first sign-in; standard leave balances created; 409 email taken |
 | PATCH | `/api/admin/users/{id}` | admin (not your own role) | any of `{name, email, role, department, title, personal_email}` | `{person, released}`; a role change puts open tickets / HR cases the new role can't work back in the queue |
@@ -177,6 +178,11 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/tickets/consults` | it_support/hr/admin (admin sees all) | — | questions asked to an admin about tickets |
 | POST | `/api/tickets/{id}/claim` | the owning team, or admin | — | "Take it": assign to me + in progress |
 | POST | `/api/tickets/{id}/messages` | anyone who can see the ticket | `{body, kind}`: `reply` / `question` (waits for the employee) / `internal` (staff only); employees can only `reply` | ticket with the new message |
+| GET | `/api/tickets/paged` | same visibility and filters as `GET /api/tickets` | `?page=&status=&category=&scope=` | `{items, total, page, page_size: 25}`, newest first: the Tickets page. `GET /api/tickets` (every ticket) stays for the Overview pages and the side panel |
+| POST | `/api/tickets/{id}/extend` | the team working it (owning team, assignee) or admin; not on finished tickets | `{hours: 1-2160, reason}` | ticket; deadline moved later by `hours` (must end in the future), public history line with the reason, bell notification to the employee. A priority change via PATCH restarts the deadline from now instead |
+| POST | `/api/tickets/{id}/attachments` | anyone who can post a message on it (same rules as `/messages`) | multipart: `files` (1-5, 10 MB each; PNG/JPG/GIF/WebP, PDF, .docx, .xlsx, .txt/.log/.csv; contents checked, `app/ticket_files.py`), `body?` (empty = "Shared a file."), `kind` | ticket with the new message and its files; one bad file refuses everything (400), nothing saved |
+| GET | `/api/tickets/{id}/attachments/{attachment_id}` | anyone who can see the ticket; files on internal notes: staff only (404 for the employee) | — | the file, as a download (`Content-Disposition: attachment`, server-checked type) |
+| DELETE | `/api/tickets/{id}/attachments/{attachment_id}` | the person who added it, or admin | — | ticket; the file is deleted and the history gets an `attachment_removed` line |
 | POST | `/api/tickets/{id}/consult` | it_support/hr on their team's ticket | `{target_role: "admin", question}` | asks an admin; the employee doesn't see it |
 | POST | `/api/tickets/{id}/consults/{cid}/answer` | admin | `{answer}` | answer added as an internal note |
 | POST | `/api/tickets/{id}/temporary-password` | it_support/admin, on password tickets | `{system?}` (defaults to the ticket's account) | temporary password, shown once, never stored on the ticket |
