@@ -135,10 +135,10 @@ or a low-powered presentation laptop.
 ## Recovery plan if something fails on stage
 - **A page shows a loading spinner that never resolves / an error panel**: the backend process
   likely isn't running or crashed — check the terminal running `poetry run dev`; restart it
-  (`cd backend && poetry run dev`) and refresh. No data is lost (Postgres persists everything);
-  the only exception is a run that was mid-approval-pause when the backend restarted
-  (`MemorySaver` is in-memory — see `docs/06_DECISIONS.md`), which would need the demo flow in
-  step 5 re-run from the start.
+  (`cd backend && poetry run dev`) and refresh. No data is lost (Postgres persists everything,
+  including paused chats since 2026-11-27). A chat waiting for an approval still finishes when
+  the admin decides, but the chat window that was open during the restart won't show the reply
+  live (the employee gets the bell); for the live effect, re-run the step 5 flow from the start.
 - **A real LLM call fails (only possible if `LLM_MOCK_MODE=false` and a provider is down)**:
   switch `.env`'s `LLM_MOCK_MODE` to `true` and restart the backend — every scenario above was
   designed and verified to work identically in mock mode with zero API keys, so this is a safe,

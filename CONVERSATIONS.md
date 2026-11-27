@@ -67,13 +67,67 @@ form-driven.
 |---------------------|--------|----------------------------|
 | Sign-in throttling + security headers | Done 2026-11-25, committed in `90dbc10` | `app/login_guard.py`, `main.py` |
 | User administration | Done 2026-11-25, committed in `90dbc10` | People page, `routers/users.py` |
-| Attachments on tickets | Done 2026-11-27 (not committed) | Tickets page, `routers/tickets.py`, `app/ticket_files.py` |
-| SLA deadlines + extensions | Done 2026-11-27 (not committed) | Tickets page, `routers/tickets.py`, `routers/reports.py` |
-| Page-by-page lists | Done 2026-11-27 (not committed) | Tickets page, Audit Log, `components/ui/Pager.tsx` |
+| Attachments on tickets | Done 2026-11-27, committed in `078fd9e` | Tickets page, `routers/tickets.py`, `app/ticket_files.py` |
+| SLA deadlines + extensions | Done 2026-11-27, committed in `078fd9e` | Tickets page, `routers/tickets.py`, `routers/reports.py` |
+| Page-by-page lists | Done 2026-11-27, committed in `078fd9e` | Tickets page, Audit Log, `components/ui/Pager.tsx` |
+| CC on tickets (followers) | Done 2026-11-27 (not committed) | Tickets page, `routers/tickets.py` |
+| Better approvals, step 1 (resubmit + "Waiting for me") | Done 2026-11-27 (not committed) | My requests page, Approvals, `routers/approvals.py` |
+| Better approvals, step 2 (choose approver, several approvers, "wrong approver") | Later, if needed | — |
+| Notifications page, Ctrl+K, Support department | Not needed (Claude's view, 2026-11-27) | — |
+| Email via Microsoft 365 | Needed before company use (needs a mailbox from IT) | `notify.py` / `.env` |
 | Team queues / group assignment | Not needed (operator, 2026-11-27: teams are small) | — |
 | Service catalog, cost estimates, deployment pipeline, connect to Request Hub | Not planned (see 2026-11-25 evening) | — |
 
 ---
+
+## 2026-11-27 (night, later): What's left, and "Stop animations" fixed
+- **Asked**: what still needs building, only if necessary? Claude: must do = hide the demo sign-in
+  buttons + password; send email from an Ampera Microsoft 365 mailbox (needs IT); make "Stop
+  animations" work everywhere. Must check = 30 real questions; one full test run. Not needed:
+  notifications page, Ctrl+K, Support department, approvals step 2.
+- **Asked**: what is the "Stop animations" fix? It's the Accessibility panel switch: animations
+  stay on by default, and the switch turns them off for people who need it; it didn't reach the
+  framer-motion animations on 7 pages. Operator: "build it".
+- **Done**: one change in `uiStore.ts`; checked both ways in Chrome. Not committed.
+- **Next**: hide the demo sign-in buttons (operator to confirm).
+
+## 2026-11-27 (night): Better approvals, step 1 built
+- **Asked**: who is "the team"? (The people who can work a ticket: IT support for IT / General,
+  HR for HR, admins for all, plus whoever it's assigned to; `_can_manage`.) What is "better
+  approvals"? Claude suggested two steps; operator: "start with step 1, build it".
+- **Done**: My requests page (every role) with "Send again with more detail" (once per rejection,
+  3 attempts, same admin, earlier reason shown to them); Approvals "Waiting for me". Migration
+  0019. 11 new tests, 125 with related files, Chrome checks, axe clean. Not committed.
+- **Found and fixed**: a cleanup in my own paused-chats test deleted the demo's real "needs your
+  approval" notification; fixed and the row restored.
+- **Noticed, not changed**: the Approvals cards fade in even with "Stop animations" on.
+- **Next**: operator chooses (step 2 of approvals later if needed; notifications page, Ctrl+K,
+  Support department, Microsoft 365 email).
+
+## 2026-11-27 (evening, last): CC on tickets built
+- **Asked**: was the paused-chats fix needed that much? (Claude: worth it for a server that
+  restarts on every update, but not a feature; back to Request Hub.) Claude listed what's left
+  and suggested CC next. Then: what is CC? Then: "go with your suggestions and build it".
+- **Agreed**: followers read only; no staff notes; IT / General tickets only.
+- **Done**: migration 0018, follower endpoints, "People following" on the ticket, "Following"
+  filter. 13 new tests, 151 with related files, 18 Chrome checks, axe clean (it caught a
+  button-label issue, fixed). Docs updated. Not committed. Demo data checked identical.
+- **Next**: the operator chooses among better approvals, notifications page, Ctrl+K, Support
+  department, email via Microsoft 365.
+
+## 2026-11-27 (evening, later): Paused chats survive a restart
+- **Asked**: what are "paused approvals"? Then: "ok fix it, build it carefully".
+- **Done**: paused chats are saved in PostgreSQL instead of memory (official LangGraph package,
+  migration 0017). A real restart was tested twice: a separate process finished a Jira approval,
+  and in Chrome Emma's "No" after a full backend restart continued her chat. Finished or
+  abandoned chats leave nothing saved. 351 tests in all. Not committed.
+- **Found and fixed**: saving the chat state would have written the temporary password from a
+  password reset into the database; it's now kept in memory only.
+- **Worth knowing**: `poetry add` hangs here (PyTorch GPU packages, a Poetry 1.8 issue), so the
+  lock entries were written by hand and verified with Poetry. A leave test fails this week for a
+  date reason, not a bug. The open chat window still loses its live connection on a restart
+  (the run itself carries on).
+- **Next**: the operator chooses.
 
 ## 2026-11-27 (evening): Repo layout and #6 decided
 - **Q: separate backend / frontend?** Asked twice. On deployment: Claude suggested separate

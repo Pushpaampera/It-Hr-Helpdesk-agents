@@ -1,5 +1,147 @@
 # 07 — Changelog
 
+### 2026-11-27 (night, later) — "Stop animations" now stops every animation
+- **Why**: the Accessibility panel's "Stop animations" switch only stopped CSS animations. The
+  framer-motion ones (page fades, cards sliding in on Approvals, Overview, Reports, HR Dashboard,
+  Costs, Control Room, Reinforcement Lab) run in JavaScript and ignored it. Accessibility is a
+  hard requirement (CLAUDE.md). Operator: animations stay on by default; the switch must turn them
+  off for people who need that.
+- **Change** `frontend/src/store/uiStore.ts`: `applyToDocument` (runs at start-up, on every
+  change and when another tab changes it) also sets framer-motion's
+  `MotionGlobalConfig.skipAnimations` from the switch, so every framer-motion animation jumps
+  straight to its end. Nothing changes with the switch off.
+- **Checked in Chrome**, 4 checks passed: switch off, Approvals cards still animate (30% faded in
+  at first sight); switch on, they're fully there at once and axe WCAG 2.2 AA is clean
+  immediately (before, it caught half-faded colours); switched on from the Accessibility panel
+  while using the app, it works at once. `tsc -b` clean. No backend or data change.
+
+### 2026-11-27 (night) — Better approvals, step 1: resubmit a rejected request + "Waiting for me"
+- **Why**: Request Hub's approval features. Step 1 of 2, agreed with the operator: resubmitting a
+  rejected access request, and the approver's own list. (Step 2, later if needed: choosing the
+  approver, several approvers, "wrong approver".)
+- **Before**: a rejected access request was a dead end (start over in the chat), and nobody could
+  see their own access requests anywhere.
+- **Now**:
+  - **My requests** (`/app/my-requests`, every role): the person's access requests with status,
+    who decides, the reason if rejected, and "Send again with more detail" (optionally another
+    access level). The resend is a new request linked to the rejected one, goes to the same admin
+    if still active, and shows "Attempt 2 of 3". Once per rejection, 3 attempts in all, 10–1000
+    characters of detail.
+  - **Approvals**: "Waiting for me" (default) / "All admins"; a resent request shows "asked again
+    · attempt 2" and what was asked last time and why it was rejected.
+  - **Notices**: the approver's bell says "<name> asked again for <system> access" with the old
+    reason and the new detail; the decision bell now links to My requests, and the rejection
+    bell / email say it can be sent again from there (also in the demo seed).
+- **Backend** `routers/approvals.py`: `GET /api/approvals?scope=mine`, rows carry `attempt`,
+  `resubmitted_from`, `previous_reason`, `previous_payload`; `GET /api/approvals/mine`;
+  `POST /api/approvals/{id}/resubmit` `{justification, access_level?}` (audit:
+  `request_access_resubmitted`). A resent request has no chat run: deciding it just notifies.
+  `mock_apis/approvals.get` also returns `comment`.
+- **Migration** `0019_approval_resubmit.sql`: `approvals.resubmitted_from` + a unique index (one
+  resend per rejection, even from two tabs at once). Dump first:
+  `backups/db-before-resubmit-20261127-140145.dump`.
+- **Frontend**: new `pages/dashboard/MyRequests.tsx`, route, "My requests" menu item (all
+  roles); `Approvals.tsx`; `api/types.ts` (`MyAccessRequest`, `Approval` fields).
+- **Tests** `tests/test_approval_resubmit.py` (new, 11): **11 passed**; with the auth, paused
+  chats, CC, ticket visibility, people, reports and health files: **125 passed, 1 skipped** (a
+  seed-dependent skip in `test_auth_api.py`). 375 collected. `tsc -b` clean.
+- **Checked in Chrome** with a test request for Aiden (his real demo requests untouched), 16 of
+  18 checks passed and the other 2 were checked by hand: Aiden saw the reason, resent it at
+  "read" level (Send disabled under 10 characters), saw "Attempt 2 of 3" and the old one marked
+  as resent; Alex saw it under Waiting for me with the earlier level and reason and approved it;
+  Aiden then saw it approved (dark, 390px). One failed check was a check-script locator
+  (screenshot confirmed "approved · Attempt 2 of 3"); the other was axe measuring colour while
+  the Approvals cards were still fading in: 3 seconds later the page, including the resent card,
+  has no WCAG 2.2 AA problems.
+- **Fixed a test of mine**: `test_paused_chats.py`'s cleanup deleted every notification
+  mentioning "Jira", including the demo's real "Emma Employee needs your approval"; it now only
+  deletes ones made during the test. The demo row was put back; every table compared with the
+  dump: identical apart from the migration record.
+
+### 2026-11-27 (evening, last) — CC on tickets: colleagues can follow a ticket
+- **Why**: Request Hub feature (CC). People affected by a ticket had to keep asking for news.
+  Operator agreed to Claude's suggestions: followers can read only; staff-only notes stay hidden
+  from them; IT / General tickets only (HR tickets stay private to the employee and HR).
+- **Rules**: the person who raised the ticket, the team working it and admin add colleagues
+  (active people, up to 10, not the requester). A follower can read the ticket and its public
+  messages and files, never staff-only notes, the AI's working notes or the AI conversation;
+  can't write, change, extend or attach; can stop following. The requester and the team can
+  remove anyone. Followers get a bell (never email) on the team's replies, the resolution, a
+  deadline extension and a reopen; not on internal notes or the employee's own messages. HR
+  tickets: refused, and the visibility check itself ignores followers on HR tickets (also if a
+  ticket ever becomes HR). The history records who added / removed whom.
+- **Lists**: followed tickets appear only under a new "Following" filter (every role; employees
+  now get "My tickets" / "Following"), marked "· following". The plain list keeps each person's
+  own tickets, so the Overview pages and the chat side panel ("your open tickets") don't change.
+- **Backend** `routers/tickets.py`: `_visible(user, include_followed)`, `FOLLOWING_SQL`, scope
+  `following`, list column `following`; detail `followers` + permissions `is_follower`,
+  `can_add_followers`; `GET .../followers/candidates?q=` (name search, 2+ letters, 8 results, name /
+  department / title only, no emails; `%` and `_` taken literally), `POST .../followers`,
+  `DELETE .../followers/{user_id}` (returns `{"stopped_following": true}` when you can no longer
+  see it); `_tell_followers`. `can_view_run` ignores followed tickets (the AI conversation is for
+  the team). `reset-demo` empties `ticket_cc`.
+- **Migration** `0018_ticket_cc.sql` (dump first:
+  `backups/db-before-ticket-cc-20261127-132117.dump`).
+- **Frontend** `Tickets.tsx`: "People following" section (add by typing a name, results announced
+  to screen readers; remove; follower's "You're following" note with Stop following), Following
+  filter, list marker. `api/types.ts`: `TicketFollower`, `FollowerCandidate`.
+- **Tests** `tests/test_ticket_cc.py` (new, 13): **13 passed**; with every ticket, people,
+  reports and health file: **151 passed** (`--noconftest`). 364 collected. `tsc -b` clean.
+- **Checked in Chrome**, 18 checks passed: Emma found and added Priya; no section on an HR
+  ticket; Ivan replied and wrote an internal note; Priya (dark theme) found it under Following,
+  not in her own list, read the reply but not the note, had no message box, got the bell
+  notifications, and Stop following removed it; 390px phone width. axe WCAG 2.2 AA clean after a
+  fix it found: the "Add" buttons' spoken name didn't match the visible text (now "Add Priya
+  Sharma · Finance, ...").
+- **Demo data**: unchanged (test tickets deleted; every table compared with the dump).
+
+### 2026-11-27 (evening) — Paused chats survive a backend restart (saved in PostgreSQL)
+- **Why**: a chat that waits (for an admin's approval, the person's yes / no, a reset code, the
+  next leave detail) kept its place only in the backend's memory (`MemorySaver`). A restart
+  (updates, maintenance on the company server) lost it: the reply then got "That step timed out
+  because the assistant was restarted", and a run waiting for an approval never finished (no
+  final step, no follow-up ticket on a rejection). It also blocked running more than one backend
+  process. Operator: "fix it, build it carefully".
+- **Change** (`app/agents/graph.py`): LangGraph's `AsyncPostgresSaver` replaces `MemorySaver`.
+  One connection per chat turn; `start_chat` / `resume_after_approval` / `resume_after_user_reply`
+  use async state calls; a finished or failed run's saved state is deleted (`_forget`, failure
+  logged, never breaks the chat); `discard_paused_run()` deletes an abandoned one
+  (`routers/chat.py`, when the person moves on to a new question). A decision for a run with
+  nothing saved now closes it (`moved_on`) instead of leaving it waiting forever.
+- **Security fix found while building**: the temporary password from a password reset sat in the
+  graph state (only in memory before). Saving the state would have written it to the database,
+  so it now lives only in `RunContext.private_answer` for the one step that shows it; the state
+  holds the password-free text (which traces already used; `trace_answer` removed).
+- **Migration** `0017_paused_chats.sql`: the package's own tables (`checkpoints`,
+  `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`), created exactly as its
+  `setup()` would, by `poetry run migrate`. Applied after a dump to
+  `backups/db-before-paused-chats-20261127-121409.dump`. `reset-demo` empties them.
+- **New package** `langgraph-checkpoint-postgres` 2.0.25 (+ `psycopg-pool` 3.2.6; `orjson` was
+  already installed): the newest 2.x needing no other upgrade. `poetry add` hung resolving
+  PyTorch's GPU packages (a known Poetry 1.8 issue, unrelated to this package), so the two lock
+  entries were written with PyPI's file hashes (the downloaded wheel matched) and the content hash
+  computed with Poetry's own code (checked: it reproduces the old hash from the old
+  pyproject). `poetry check --lock`: "All set!"; `poetry install --dry-run --sync`: 0 installs,
+  0 updates, 0 removals.
+- **Tests**: new `tests/test_paused_chats.py` (5) incl. a real restart: one Python process starts
+  a Jira access request and exits, a second one finishes it after the approval; finished and
+  abandoned chats leave nothing saved. New in `test_password_reset.py`: everything handed to the
+  store during a real reset is recorded, and the password is never in it. Chat-related files
+  (agents graph, password reset, payslip, leave, clarify, HR cases, auth): **174 passed, 1
+  failed**: `test_leave_request.py::test_asks_type_then_dates_then_reason_and_hr_can_decide`
+  fails this week for a date reason (next Monday, 30 Nov, overlaps Emma's demo leave on 29–30
+  Nov; the assistant correctly says so), unrelated to this change. 351 tests collected.
+- **Checked in Chrome**, 5 checks passed: Emma asked about VPN error 619 and got "Did this solve
+  your problem?"; the backend was stopped (no process left) and started again; her "No"
+  continued the same chat to the ticket offer (no "timed out" message), and "No" again got the
+  normal closing reply. The database confirmed the same run finished and its saved rows were
+  deleted.
+- **Not changed**: the live event stream to an open chat window is still per process
+  (`agents/events.py`), so a restart cuts that window's connection; the run itself carries on and
+  an approval result still reaches the employee by bell / email.
+- **Demo data**: the older chat tests leave test chats behind without the demo reset; those were
+  removed and every table compared with the dump: identical apart from the new migration records.
+
 ### 2026-11-27 (evening) — Page-by-page lists: Tickets and Audit Log, 25 at a time
 - **Why**: Request Hub gap #5. The Tickets page loaded every ticket at once (slow once real use
   builds up months of tickets) and the Audit Log showed only the newest 200, so older entries

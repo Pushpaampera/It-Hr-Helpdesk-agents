@@ -75,6 +75,8 @@ export type TicketSummary = {
   user_department?: string;
   open_consults?: number;
   run_id?: string | null;
+  /** True when this person follows the ticket (CC) rather than raising or working it. */
+  following?: boolean;
 };
 
 // GET /api/conversations
@@ -259,8 +261,26 @@ export type TicketDetail = {
   };
   events: TicketEvent[];
   consults: TicketConsult[];
-  permissions: { can_manage: boolean; is_requester: boolean; staff_view: boolean; can_answer_consult: boolean };
+  /** People following the ticket (CC): they can read it and get bell updates, nothing more. */
+  followers: TicketFollower[];
+  permissions: {
+    can_manage: boolean; is_requester: boolean; staff_view: boolean; can_answer_consult: boolean;
+    /** This person follows the ticket (read only). */
+    is_follower: boolean;
+    /** The requester or the team, on an IT / General ticket (never HR). */
+    can_add_followers: boolean;
+  };
 };
+export type TicketFollower = {
+  user_id: string;
+  name: string;
+  department: string;
+  title: string;
+  added_by_name: string;
+  created_at: string;
+};
+/** GET /api/tickets/{id}/followers/candidates — colleagues to add (no emails). */
+export type FollowerCandidate = { id: string; name: string; department: string; title: string };
 // GET /api/tickets/consults — admin: every question asked of an admin; others: the ones they asked
 export type ConsultInboxItem = {
   id: string;
@@ -293,6 +313,30 @@ export type Approval = {
   comment: string | null;
   decided_at: string | null;
   created_at: string;
+  /** Set when this is a resubmitted request: the rejected one it follows. */
+  resubmitted_from: string | null;
+  /** 1 = first try; 2 or 3 = sent again after a rejection. */
+  attempt: number;
+  /** For a resubmitted request: why the earlier attempt was rejected, and what it asked for. */
+  previous_reason: string | null;
+  previous_payload: Record<string, unknown> | null;
+};
+/** GET /api/approvals/mine — one of my own access requests. */
+export type MyAccessRequest = {
+  id: string;
+  type: string;
+  payload: { system?: string; access_level?: string; justification?: string };
+  status: "pending" | "approved" | "rejected";
+  /** The approver's note, or the reason for rejecting. */
+  comment: string | null;
+  decided_at: string | null;
+  created_at: string;
+  resubmitted_from: string | null;
+  approver_name: string | null;
+  /** This rejected request was already sent again. */
+  resubmitted: boolean;
+  attempt: number;
+  can_resubmit: boolean;
 };
 
 // GET /api/hr/overview (hr/admin)

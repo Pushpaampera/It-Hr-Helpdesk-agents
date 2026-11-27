@@ -21,11 +21,11 @@ employees, 1 IT support, 1 HR, 1 admin, password `Demo@1234` (bcrypt-hashed). Th
 48-person random seed described elsewhere in this file is historical.
 
 > **Note (2026-11-23):** this file documents the Phase 1 schema (`0001_init.sql`) in detail.
-> Migrations `0002`–`0016` added to it; read each `backend/migrations/*.sql` file and its
+> Migrations `0002`–`0019` added to it; read each `backend/migrations/*.sql` file and its
 > `docs/07_CHANGELOG.md` entry for those changes: `0002` confirmation status, `0003` leave undo,
 > `0004` HR cases, `0005` notifications, `0006` email preferences, `0007`/`0008` IT support role,
 > `0009` password reset, `0010` company accounts, `0011` realistic access examples, `0012` leave
-> drafts, `0013` policy management, `0014` sign-in throttling, `0015` ticket files, `0016` ticket deadlines (all below).
+> drafts, `0013` policy management, `0014` sign-in throttling, `0015` ticket files, `0016` ticket deadlines, `0017` paused chats, `0018` ticket followers, `0019` resubmitted access requests (all below).
 
 ### `audit_log`
 id · actor_id (fk users) · action · target_type · target_id · detail (jsonb) · ip · ts ·
@@ -78,6 +78,21 @@ priority's hours). NULL = the standard deadline, `created_at` + `SLA_HOURS[prior
 (`agents/ticketing.py`). Readers use `COALESCE(due_at, standard)`: `routers/tickets.py::_sla`
 and `routers/reports.py::OVERDUE_SQL`.
 
+### `ticket_cc` (migration `0018`)
+ticket_id (fk tickets, cascade) · user_id (fk users, cascade) · added_by (fk users, set null) ·
+added_by_name · created_at. Primary key `(ticket_id, user_id)`; index `user_id`. People following
+a ticket (read only). Only used for IT / General tickets: `routers/tickets.py::FOLLOWING_SQL`
+ignores rows on HR tickets. `reset-demo` empties it.
+
+### Paused chats (migration `0017`): `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`
+LangGraph's own tables (package `langgraph-checkpoint-postgres`, pinned 2.0.25), created by our
+migration exactly as the package's `setup()` would, with `checkpoint_migrations` recording its 10
+steps as done. `thread_id` = the agent run id. They hold where a waiting chat stopped (state
+serialised by LangGraph). Rows are deleted when the run finishes, fails or is abandoned, so only
+waiting chats are kept; `reset-demo` empties them (not `checkpoint_migrations`). Never holds a
+temporary password (`agents/graph.py::RunContext.private_answer`). Upgrading the package: compare
+its `MIGRATIONS` list (`langgraph/checkpoint/postgres/base.py`) with `0017` and add a migration.
+
 ## Conversations and runs
 ### `conversations`
 id · user_id (fk users) · title · status · created_at. Index: `user_id`.
@@ -115,8 +130,10 @@ Seed count: **352**.
 
 ### `approvals`
 id · run_id (fk agent_runs) · requester_id (fk users) · approver_id (fk users) · type · payload
-(jsonb) · status (`pending|approved|rejected`) · comment · decided_at · created_at. Indexes:
-`approver_id`, `status`. Seed count: **80**.
+(jsonb) · status (`pending|approved|rejected`) · comment · decided_at · created_at ·
+resubmitted_from (fk approvals, set null; migration `0019`: the rejected request this one sends
+again; unique, so each rejection is resent at most once). Indexes: `approver_id`, `status`,
+unique partial on `resubmitted_from`. Seed count: **80** (historical; the small demo set has 4).
 
 ### `access_requests`
 id · user_id (fk users) · system · access_level · justification · status · approval_id (fk

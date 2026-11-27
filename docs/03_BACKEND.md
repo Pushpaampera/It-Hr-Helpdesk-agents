@@ -55,7 +55,8 @@ below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
   `docs/06_DECISIONS.md`/`docs/07_CHANGELOG.md`'s 2026-11-04 entries.
 - `app/agents/graph.py` — LangGraph wiring (`guard -> supervisor -> (it_support|hr_policy|
   other_reply) -> action? -> ticketing? -> feedback`), the `request_access` pause/resume
-  (`NodeInterrupt` + a module-level `MemorySaver` checkpointer), `start_chat()`,
+  (`NodeInterrupt`; paused runs saved in PostgreSQL by `AsyncPostgresSaver`, one connection per
+  chat turn, deleted when the run ends; `discard_paused_run()` for abandoned ones), `start_chat()`,
   `resume_after_approval()`. `node_other_reply` has a `GREETING_RE` special case (2026-11-04): a
   plain "hello"/"hi"/etc. gets a real friendly reply instead of the generic OTHER-route
   clarifying template.
@@ -125,7 +126,9 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/auth/me` | any | — | `{id, name, email, role, department, title, manager_id}` |
 | POST | `/api/chat/stream` | any | `{message, conversation_id?}` | SSE event stream (`docs/01_ARCHITECTURE.md`) |
 | GET | `/api/runs/{id}/events` | own run, or hr/admin, or it_support for runs linked to a ticket they can see | — | `{run_id, status, events}` |
-| GET | `/api/approvals` | own (as approver), admin sees all (admin decides access requests) | `?status=` | list of approvals |
+| GET | `/api/approvals` | own (as approver), admin sees all (admin decides access requests) | `?status=&scope=mine` (`mine` = addressed to me) | list of approvals, each with `attempt`, `resubmitted_from`, `previous_reason`, `previous_payload` |
+| GET | `/api/approvals/mine` | anyone (own) | — | my access requests: status, `approver_name`, `comment` (reason), `attempt`, `resubmitted`, `can_resubmit` |
+| POST | `/api/approvals/{id}/resubmit` | the requester, on a rejected access request not resent yet, under 3 attempts | `{justification (10-1000 chars), access_level? (read/write/admin)}` | my requests; a new pending approval linked by `resubmitted_from`, to the same admin if active; bell to the approver |
 | POST | `/api/approvals/{id}/decide` | must be the approval's `approver_id`, or admin | `{decision, comment?}` | `{approval_id, status}` |
 | POST | `/api/feedback` | own run, or admin | `{run_id, rating, resolved, comment?}` | `{reward, updated_bandit}` |
 | POST | `/api/conversations` | any | `{title?}` | created conversation row |
@@ -179,6 +182,9 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | POST | `/api/tickets/{id}/claim` | the owning team, or admin | — | "Take it": assign to me + in progress |
 | POST | `/api/tickets/{id}/messages` | anyone who can see the ticket | `{body, kind}`: `reply` / `question` (waits for the employee) / `internal` (staff only); employees can only `reply` | ticket with the new message |
 | GET | `/api/tickets/paged` | same visibility and filters as `GET /api/tickets` | `?page=&status=&category=&scope=` | `{items, total, page, page_size: 25}`, newest first: the Tickets page. `GET /api/tickets` (every ticket) stays for the Overview pages and the side panel |
+| GET | `/api/tickets/{id}/followers/candidates` | the requester or the team (not on HR tickets) | `?q=` (2+ letters) | up to 8 active people `{id, name, department, title}` (no emails), not the requester or current followers |
+| POST | `/api/tickets/{id}/followers` | the requester or the team; IT / General tickets only | `{user_id}` | ticket; up to 10 followers; 409 if already following; bell to the person added |
+| DELETE | `/api/tickets/{id}/followers/{user_id}` | the follower themselves, the requester or the team | — | ticket, or `{stopped_following: true}` if you can no longer see it |
 | POST | `/api/tickets/{id}/extend` | the team working it (owning team, assignee) or admin; not on finished tickets | `{hours: 1-2160, reason}` | ticket; deadline moved later by `hours` (must end in the future), public history line with the reason, bell notification to the employee. A priority change via PATCH restarts the deadline from now instead |
 | POST | `/api/tickets/{id}/attachments` | anyone who can post a message on it (same rules as `/messages`) | multipart: `files` (1-5, 10 MB each; PNG/JPG/GIF/WebP, PDF, .docx, .xlsx, .txt/.log/.csv; contents checked, `app/ticket_files.py`), `body?` (empty = "Shared a file."), `kind` | ticket with the new message and its files; one bad file refuses everything (400), nothing saved |
 | GET | `/api/tickets/{id}/attachments/{attachment_id}` | anyone who can see the ticket; files on internal notes: staff only (404 for the employee) | — | the file, as a download (`Content-Disposition: attachment`, server-checked type) |

@@ -27,6 +27,8 @@ function statusTone(status: string): "success" | "warning" | "danger" {
 export default function Approvals() {
   const [approvals, setApprovals] = useState<Approval[] | null>(null);
   const [statusFilter, setStatusFilter] = useState("pending");
+  // "Waiting for me": only the requests addressed to me. "All": every admin's.
+  const [scope, setScope] = useState<"mine" | "all">("mine");
   const [error, setError] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [pendingDecision, setPendingDecision] = useState<{ approval: Approval; decision: "approved" | "rejected" } | null>(null);
@@ -34,12 +36,12 @@ export default function Approvals() {
   const [undoToast, setUndoToast] = useState<{ approvalId: string; message: string } | null>(null);
 
   function load() {
-    apiGet<Approval[]>(`/approvals?status=${statusFilter}`)
+    apiGet<Approval[]>(`/approvals?status=${statusFilter}${scope === "mine" ? "&scope=mine" : ""}`)
       .then(setApprovals)
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load approvals"));
   }
 
-  useEffect(load, [statusFilter]);
+  useEffect(load, [statusFilter, scope]);
 
   async function confirmDecision() {
     if (!pendingDecision) return;
@@ -86,7 +88,24 @@ export default function Approvals() {
         Access requests the AI's Assistant paused mid-conversation, waiting on your decision. Approving or rejecting resumes that employee's conversation automatically.
       </InfoBanner>
 
-      <div style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)" }}>
+      <div role="group" aria-label="Whose requests" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
+        {([["mine", "Waiting for me"], ["all", "All admins"]] as const).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setScope(key)}
+            aria-pressed={scope === key}
+            style={{
+              fontSize: "0.875rem", fontWeight: 600, padding: "0 var(--space-4)", minHeight: 44, borderRadius: "var(--radius-full)",
+              border: `2px solid ${scope === key ? "var(--accent-primary)" : "var(--border-strong)"}`,
+              background: scope === key ? "var(--accent-primary)" : "var(--bg-elevated)",
+              color: scope === key ? "var(--text-on-accent)" : "var(--text-primary)", cursor: "pointer",
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div role="group" aria-label="Status" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)", flexWrap: "wrap" }}>
         {["pending", "approved", "rejected"].map((s) => (
           <button
             key={s}
@@ -108,7 +127,7 @@ export default function Approvals() {
         <Panel style={{ padding: "var(--space-5)" }}>Loading...</Panel>
       ) : approvals.length === 0 ? (
         <Panel style={{ padding: "var(--space-5)" }}>
-          <p style={{ fontSize: "0.8125rem" }}>No {statusFilter} approvals.</p>
+          <p style={{ fontSize: "0.8125rem" }}>{scope === "mine" ? `No ${statusFilter} requests addressed to you.` : `No ${statusFilter} approvals.`}</p>
         </Panel>
       ) : (
         <motion.div initial="hidden" animate="visible" variants={staggerContainer()} style={{ display: "grid", gap: "var(--space-4)" }}>
@@ -120,12 +139,20 @@ export default function Approvals() {
                   <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", marginBottom: "var(--space-2)" }}>
                     <strong style={{ fontSize: "0.875rem" }}>{a.requester_name}</strong>
                     <Badge label={a.status} tone={statusTone(a.status)} />
+                    {a.attempt > 1 && <Badge label={`asked again · attempt ${a.attempt}`} tone="info" />}
                   </div>
                   <p style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", marginBottom: "var(--space-2)" }}>
                     Requesting <strong>{String(a.payload.access_level ?? "access")}</strong> on{" "}
                     <strong>{String(a.payload.system ?? a.type)}</strong>
                     {a.payload.justification ? ` — "${String(a.payload.justification)}"` : ""}
                   </p>
+                  {a.attempt > 1 && (
+                    <p style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", marginBottom: "var(--space-2)", paddingLeft: "var(--space-3)", borderLeft: "3px solid var(--border-strong)" }}>
+                      Last time they asked for <strong>{String(a.previous_payload?.access_level ?? "access")}</strong> access
+                      {a.previous_payload?.justification ? ` ("${String(a.previous_payload.justification)}")` : ""} and it was rejected:{" "}
+                      "{a.previous_reason ?? "no reason given"}"
+                    </p>
+                  )}
                   <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
                     Requested {new Date(a.created_at).toLocaleString()}
                     {a.decided_at && ` · Decided ${new Date(a.decided_at).toLocaleString()}`}

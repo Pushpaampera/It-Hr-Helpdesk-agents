@@ -41,9 +41,10 @@ CAST = {
 # Everything that belongs to people or activity; all of it is rebuilt below.
 ACTIVITY_TABLES = [
     "password_resets", "company_accounts", "leave_drafts", "bandit_rewards", "bandit_decisions", "feedback", "agent_events", "messages", "ticket_consults",
-    "ticket_attachments", "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
+    "ticket_attachments", "ticket_cc", "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
     "leave_requests", "hr_case_messages", "hr_cases", "notifications", "audit_log", "payslips", "leave_balances",
     "login_attempts",  # so nobody stays locked out of sign-in after a reset
+    "checkpoint_writes", "checkpoint_blobs", "checkpoints",  # saved places of paused chats (not checkpoint_migrations)
 ]
 
 # (annual, sick, casual) days already used this year
@@ -457,10 +458,11 @@ def reset_demo() -> dict:
                     audit("alex", f"approval_{ac['status']}", "approval", aid, {"comment": ac.get("comment")}, decided_at)
                     if ac["status"] == "approved":
                         notify(item["who"], "approval_approved", "Your request has been approved",
-                               f"Alex Admin approved {ac['level']} access to {ac['system']}.\nNote: {ac['comment']}", None, decided_at)
+                               f"Alex Admin approved {ac['level']} access to {ac['system']}.\nNote: {ac['comment']}", "/app/my-requests", decided_at)
                     else:
                         notify(item["who"], "approval_rejected", "Your request was not approved",
-                               f"Alex Admin rejected {ac['level']} access to {ac['system']}.\nReason: {ac['comment']}", None, decided_at)
+                               f"Alex Admin rejected {ac['level']} access to {ac['system']}.\nReason: {ac['comment']}\n"
+                               "You can send it again with more detail from My requests.", "/app/my-requests", decided_at)
                 else:
                     notify("alex", "approval_pending", f"{who['name']} needs your approval",
                            f"{who['name']} has asked for {ac['level']} access to {ac['system']}. Please approve or reject it in Approvals.",

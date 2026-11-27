@@ -16,12 +16,13 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | `/change-password` | `ChangePassword` | signed in | Choose a new password; forced after signing in with a temporary password. |
 | `/app/overview` | `Overview` | all | Different per role (`pages/dashboard/Overview.tsx` + `components/dashboard/RoleOverviews.tsx`): employee self-service home; IT support queue (`ItSupportOverview`); HR tiles + who's away (`HrOverview`); admin help requests + system health (`AdminHelpRequests`, `AdminHealth`). |
 | `/app/assistant` | `Assistant` | all | Chat with the agent team (`POST /api/chat/stream`, SSE), live agent panel, Markdown answers, voice input + read-aloud, role welcome + side panel. |
-| `/app/tickets` | `Tickets` | all | Role-scoped lists; take, reply, ask an admin, internal notes, resolve; temporary passwords on password tickets; files on messages (Attach files in the message box, picture previews, Download, Remove with a confirm dialog); Extend deadline (staff) and the exact due date; the list is 25 at a time (`Pager`, `/api/tickets/paged`). |
+| `/app/tickets` | `Tickets` | all | Role-scoped lists; take, reply, ask an admin, internal notes, resolve; temporary passwords on password tickets; files on messages (Attach files in the message box, picture previews, Download, Remove with a confirm dialog); Extend deadline (staff) and the exact due date; the list is 25 at a time (`Pager`, `/api/tickets/paged`); "Following" filter and People following (CC). |
 | `/app/password-resets` | `PasswordResets` | it_support, admin | Company account password resets (`/api/it/accounts`). |
 | `/app/hr-support` | `TalkToHr` | employee, it_support | Private channel to HR (`/api/hr-cases`). |
 | `/app/hr-cases` | `HrCases` | hr | Private Cases (HR only, not admin). |
 | `/app/people` | `People` | admin | Add people (temporary password shown once, 7 days), edit details and role, Reset password (opens Password Resets on them via `?q=<email>`), Deactivate / Reactivate (`/api/admin/users`). |
-| `/app/approvals` | `Approvals` | admin | Access requests (`POST /api/approvals/{id}/decide`; **POST**, not PATCH). |
+| `/app/approvals` | `Approvals` | admin | Access requests (`POST /api/approvals/{id}/decide`; **POST**, not PATCH). "Waiting for me" / "All admins"; a resent request shows its attempt and the earlier reason. |
+| `/app/my-requests` | `MyRequests` | all | My access requests: status, approver, reason if rejected; "Send again with more detail" (`/api/approvals/mine`, `/resubmit`). |
 | `/app/hr-insights` | `HrInsights` | hr | "HR Dashboard": leave approvals, who's away. |
 | `/app/kb` | `KnowledgeBase` | hr, it_support, admin | "Company Policies": HR see only HR policies and IT support only IT policies (no department choice for them); admin sees both. List, search/compare/read, Add a policy, Update (add to it / replace it), Remove and earlier versions (`/api/kb/articles*`). `?article=<id>` opens a policy (notification links). |
 | `/app/reports` | `Reports` | hr, admin | Period filter (30/90/180/365 days), team filter (admin only; HR always HR), summary cards, monthly charts (solved by AI vs needed a person, AI-solved rate, AI cost), tickets by team/status/priority/category, month-by-month table, Download CSV / Excel (`/api/reports/*`). |
@@ -48,6 +49,8 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   `data-reduce-motion` flag `uiStore` sets).
 - `src/store/uiStore.ts` (Phase 5) — global `reduceMotion` (persisted, syncs
   `<html data-reduce-motion>`) and `tabVisible` (from `visibilitychange`, read by `Scene`).
+  Since 2026-11-27 it also sets framer-motion's `MotionGlobalConfig.skipAnimations` from
+  `reduceMotion`, so "Stop animations" stops the JavaScript animations too (page fades, cards).
 - `src/store/authStore.ts` (Phase 5) — JWT + logged-in `User`, persisted to `localStorage`;
   `login`/`logout`/`refreshMe` call the Phase 4 `/api/auth/*` endpoints via `api/client.ts`.
 - `src/api/client.ts` / `src/api/types.ts` (Phase 5) — `apiFetch`/`apiGet`/`apiPost`/`apiPatch`
@@ -114,6 +117,9 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   `dueDate()` shows the exact deadline next to "Due in …" for staff.
   Pages (2026-11-27): the list loads `/api/tickets/paged` (25 at a time); a new scope or status
   filter goes back to page 1; if a change empties the last page it moves to the new last page.
+  Followers (2026-11-27): `FollowersSection` (add by name search, remove, a follower's "Stop
+  following"), a "Following" scope chip for every role ("My tickets" for employees), "· following"
+  in the list.
 - `src/components/ui/Pager.tsx` (2026-11-27) — "Showing 26–50 of 340" (announced to screen
   readers) with Previous / Next and "Page 2 of 14", shown under a long list (Tickets, Audit Log).
 - `src/pages/dashboard/Approvals.tsx` (Phase 10) — approval list by status, decide

@@ -15,11 +15,11 @@
  * a card with Download. The person who added a file, or an admin, can remove it. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Download, FileText, Paperclip, Trash2, X } from "lucide-react";
+import { Download, FileText, Paperclip, Plus, Trash2, X } from "lucide-react";
 
 import { apiBlob, apiDelete, apiGet, apiPatch, apiPost, apiUploadFiles, saveBlob } from "../../api/client";
 import type {
-  AgentEventPayload, Paged, Role, RunEventsResponse, StaffMember, TemporaryPasswordResponse, TicketAttachment,
+  AgentEventPayload, FollowerCandidate, Paged, Role, RunEventsResponse, StaffMember, TemporaryPasswordResponse, TicketAttachment,
   TicketDetail, TicketEvent, TicketSummary,
 } from "../../api/types";
 import AgentAvatar from "../../components/ui/AgentAvatar";
@@ -59,11 +59,14 @@ const TICKET_COPY: Record<Role, { subtitle: string; banner: string }> = {
 const STATUSES = ["open", "in_progress", "waiting", "resolved", "closed"];
 const PRIORITIES = ["low", "medium", "high", "urgent"];
 const SCOPES: { key: string; label: string; roles: Role[] }[] = [
+  { key: "", label: "My tickets", roles: ["employee"] },
   { key: "", label: "Everything", roles: ["it_support", "hr", "admin"] },
   { key: "mine", label: "Assigned to me", roles: ["it_support", "hr"] },
   { key: "own", label: "My own requests", roles: ["it_support"] },
   { key: "overdue", label: "Overdue", roles: ["it_support", "hr", "admin"] },
   { key: "asked", label: "Asked for my help", roles: ["admin"] },
+  // Tickets someone added me to (CC): read only, never HR tickets.
+  { key: "following", label: "Following", roles: ["employee", "it_support", "hr", "admin"] },
 ];
 
 // The same limits the server enforces (backend/app/ticket_files.py), checked here first so people
@@ -173,7 +176,7 @@ export default function Tickets() {
       <DashboardHeader title="Tickets" subtitle={copy.subtitle} />
       <InfoBanner id={`tickets-${role}`}>{copy.banner}</InfoBanner>
 
-      {isStaff && (
+      {SCOPES.filter((s) => s.roles.includes(role)).length > 1 && (
         <div role="group" aria-label="Which tickets" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
           {SCOPES.filter((s) => s.roles.includes(role)).map((s) => (
             <FilterChip key={s.key || "all"} label={s.label} active={scope === s.key} onClick={() => pickScope(s.key)} />
@@ -224,7 +227,7 @@ export default function Tickets() {
                       >
                         {t.number}
                       </button>
-                      <span style={{ color: "var(--text-muted)" }}> · {t.category}</span>
+                      <span style={{ color: "var(--text-muted)" }}> · {t.category}{t.following ? " · following" : ""}</span>
                       <div style={{ color: "var(--text-secondary)", maxWidth: compact ? 220 : 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {question(t.summary)}
                       </div>
@@ -391,6 +394,10 @@ function TicketDetailPanel({ ticketId, onClose, onUpdated }: { ticketId: string;
 
       {permissions.staff_view && (consults.length > 0 || (manage && user?.role !== "admin")) && (
         <ConsultSection detail={detail} saving={saving} run={run} />
+      )}
+
+      {ticket.category !== "HR" && (
+        <FollowersSection detail={detail} saving={saving} run={run} onStoppedFollowing={() => { onUpdated(); onClose(); }} />
       )}
 
       <Thread events={detail.events} staffView={permissions.staff_view} ticketId={ticket.id} saving={saving} run={run} />
@@ -701,12 +708,133 @@ function ConsultSection({ detail, saving, run }: { detail: TicketDetail; saving:
   );
 }
 
+/** People following the ticket (CC). The requester and the team add colleagues (search by name)
+ * and can remove anyone; a follower reads the ticket, gets bell updates, and can stop following.
+ * Never shown on HR tickets (the server refuses them too). */
+function FollowersSection({ detail, saving, run, onStoppedFollowing }: {
+  detail: TicketDetail; saving: boolean; run: RunFn; onStoppedFollowing: () => void;
+}) {
+  const { ticket, followers, permissions } = detail;
+  const user = useAuthStore((s) => s.user);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<FollowerCandidate[]>([]);
+  const [searched, setSearched] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const canRemoveOthers = permissions.is_requester || permissions.can_manage;
+  const requesterFirst = ticket.user_name.split(" ")[0];
+
+  // Look people up as the name is typed (2+ letters), a moment after typing stops.
+  useEffect(() => {
+    const term = query.trim();
+    if (!permissions.can_add_followers || term.length < 2) {
+      setMatches([]);
+      setSearched(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      apiGet<FollowerCandidate[]>(`/tickets/${ticket.id}/followers/candidates?q=${encodeURIComponent(term)}`)
+        .then((found) => { setMatches(found); setSearched(true); })
+        .catch(() => { setMatches([]); setSearched(true); });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query, ticket.id, permissions.can_add_followers, followers.length]);
+
+  async function add(person: FollowerCandidate) {
+    if (await run(() => apiPost<TicketDetail>(`/tickets/${ticket.id}/followers`, { user_id: person.id }),
+      `${person.name} is now following this ticket and was told.`)) {
+      setQuery("");
+    }
+  }
+
+  async function stopFollowing() {
+    setProblem(null);
+    try {
+      await apiDelete(`/tickets/${ticket.id}/followers/${user?.id}`);
+      onStoppedFollowing();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "That didn't work. Please try again.");
+    }
+  }
+
+  if (!permissions.can_add_followers && !permissions.is_follower && followers.length === 0) return null;
+
+  return (
+    <>
+      <h3 style={sectionTitle}>People following</h3>
+      {permissions.is_follower && (
+        <div style={{ ...box, marginBottom: "var(--space-3)" }}>
+          <p style={{ margin: 0 }}>
+            You're following this ticket, so you'll see updates in your bell. Only {requesterFirst} and the team working on it
+            can write here.
+          </p>
+          <Button variant="ghost" disabled={saving} onClick={stopFollowing} style={{ marginTop: "var(--space-2)" }}>Stop following</Button>
+          {problem && <p role="alert" style={{ margin: "var(--space-2) 0 0", color: "var(--danger)" }}>{problem}</p>}
+        </div>
+      )}
+      {followers.length === 0 ? (
+        <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", margin: 0 }}>
+          Nobody else is following this ticket. Add a colleague who needs to know how it's going: they can read it and get
+          updates, but can't change it.
+        </p>
+      ) : (
+        <ul aria-label="People following this ticket" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
+          {followers.map((f) => (
+            <li key={f.user_id} style={{ ...box, padding: "var(--space-1) var(--space-1) var(--space-1) var(--space-3)", display: "flex", alignItems: "center", gap: "var(--space-1)" }}>
+              <span>
+                <strong>{f.name}</strong>
+                <span style={{ color: "var(--text-muted)" }}> · {f.department}</span>
+              </span>
+              {canRemoveOthers && f.user_id !== user?.id && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => run(() => apiDelete<TicketDetail>(`/tickets/${ticket.id}/followers/${f.user_id}`), `${f.name} no longer follows this ticket.`)}
+                  aria-label={`Remove ${f.name} from the people following`}
+                  style={{
+                    display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44,
+                    background: "none", border: "none", color: "var(--text-secondary)", cursor: saving ? "not-allowed" : "pointer",
+                  }}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {permissions.can_add_followers && (
+        <div style={{ marginTop: "var(--space-3)", display: "grid", gap: "var(--space-2)" }}>
+          <label style={labelStyle}>
+            Add a colleague (type a name)
+            <input value={query} onChange={(e) => setQuery(e.target.value)} style={fieldStyle} placeholder="e.g. Priya" autoComplete="off" />
+          </label>
+          <p aria-live="polite" style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+            {searched && (matches.length === 0 ? "Nobody found with that name." : `${matches.length} ${matches.length === 1 ? "person" : "people"} found.`)}
+          </p>
+          {matches.length > 0 && (
+            <ul aria-label="People found" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-1)" }}>
+              {matches.map((m) => (
+                <li key={m.id}>
+                  <Button variant="ghost" disabled={saving} onClick={() => add(m)} style={{ ...iconButton, width: "100%", justifyContent: "flex-start" }}>
+                    <Plus size={16} aria-hidden="true" /> Add {m.name}
+                    <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>· {m.department}{m.title ? `, ${m.title}` : ""}</span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 const EVENT_LABEL: Record<string, string> = {
   created: "raised the ticket", assigned: "assignment", message: "replied", question: "asked a question",
   employee_reply: "replied", internal_note: "internal note", resolved: "resolved it", reopened: "reopened it",
   status_change: "status", priority_change: "priority", transferred: "moved the ticket", note: "note",
   consult_asked: "asked an admin", consult_answered: "answered", attachment_removed: "removed a file",
-  deadline_extended: "extended the deadline",
+  deadline_extended: "extended the deadline", follower_added: "added a follower", follower_removed: "followers",
 };
 const CONVERSATION_TYPES = new Set(["message", "question", "employee_reply"]);
 

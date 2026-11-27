@@ -6,7 +6,66 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
-## RESUME HERE (2026-11-27, evening): page-by-page lists built, NOT yet committed
+## RESUME HERE (2026-11-27, night, later): "Stop animations" fixed, NOT yet committed
+- **Fixed**: the "Stop animations" switch now also stops the framer-motion animations (page
+  fades, cards sliding in) on every page; animations stay on by default.
+  `frontend/src/store/uiStore.ts` only. 4 Chrome checks passed. Plus everything below.
+- **Before company use (from the 2026-11-27 list)**: hide the demo sign-in buttons and password
+  (next, small); send email from an Ampera Microsoft 365 mailbox and turn off the demo redirect
+  (needs a mailbox from IT); 30-real-question answer check; one full test-suite run.
+
+## 2026-11-27 (night): better approvals step 1 built, NOT yet committed
+- **New**: "My requests" page (every role): own access requests, reason if rejected, "Send again
+  with more detail" (once per rejection, 3 attempts). Approvals: "Waiting for me" / "All admins",
+  and a resent request shows the earlier level and reason. Migration 0019 applied (dump first).
+  Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed**: new `migrations/0019_approval_resubmit.sql`,
+  `tests/test_approval_resubmit.py`, `pages/dashboard/MyRequests.tsx`; edited
+  `routers/approvals.py`, `mock_apis/approvals.py`, `seed/generators/demo_data.py`,
+  `tests/test_paused_chats.py`, `api/types.ts`, `layouts/navItems.ts`, `routes.tsx`,
+  `Approvals.tsx` and the docs. Plus the CC and paused-chats work in the entries below.
+- **Tests**: 11 new passed; 125 with related files. Chrome checks + axe clean. 375 in all.
+- **Step 2 (later, if needed)**: choose the approver, several approvers (first wins), "wrong
+  approver" push-back. Needs a new "approver" permission.
+- **Still open**: the leave test's date problem; hide demo sign-in buttons; 30-question quality
+  pass. (The "Stop animations" issue was fixed right after, see above.)
+- **Next**: operator to choose.
+
+## 2026-11-27 (evening, last): CC on tickets built, NOT yet committed
+- **New**: colleagues can follow an IT / General ticket (CC): read only, no staff notes, bell
+  updates on the team's replies / resolution / extension / reopen. "Following" filter on the
+  Tickets page. Migration 0018 applied (dump first). Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed**: new `migrations/0018_ticket_cc.sql`, `tests/test_ticket_cc.py`; edited
+  `routers/tickets.py`, `seed/generators/demo_data.py`, `api/types.ts`, `pages/dashboard/Tickets.tsx`
+  and the docs. Plus the paused-chats work in the entry below.
+- **Tests**: 13 new passed; 151 with the related files. 18 Chrome checks + axe clean. 364 in all.
+- **Request Hub list left**: better approvals (biggest), notifications page, Ctrl+K quick search,
+  Support department, email via Microsoft 365.
+- **Next**: operator to choose.
+
+## 2026-11-27 (evening, later): paused chats survive a restart, NOT yet committed
+- **New**: paused chats (waiting for an approval, a yes / no, a reset code, a leave detail) are
+  saved in PostgreSQL (`AsyncPostgresSaver`, migration 0017), so a backend restart no longer loses
+  them. The temporary password is kept out of the saved state. Details: `docs/07_CHANGELOG.md`.
+- **Migration 0017 is applied to the dev DB** (dump first:
+  `backups/db-before-paused-chats-20261127-121409.dump`).
+- **New package** `langgraph-checkpoint-postgres` 2.0.25 (+ `psycopg-pool`), already installed in
+  `.venv`; lock written by hand because `poetry add` hangs on PyTorch's GPU packages (verified:
+  `poetry check --lock` OK, sync dry-run changes nothing).
+- **Not yet committed**: new `migrations/0017_paused_chats.sql`, `tests/test_paused_chats.py`;
+  edited `agents/graph.py`, `routers/chat.py`, `db.py`, `seed/generators/demo_data.py`,
+  `tests/test_password_reset.py`, `pyproject.toml`, `poetry.lock` and the docs.
+- **Committed since the last entry**: attachments, deadlines and page-by-page lists are in
+  `078fd9e` (2026-11-27). The "NOT yet committed" notes in their entries below are out of date.
+- **Tests**: 5 new + 1 new password test pass; chat-related files 174 passed, 1 date-related
+  failure in `test_leave_request.py` (not caused by this; see changelog). Chrome restart check
+  passed. 351 tests in all.
+- **Still open**: the live stream to an open chat window is per process (a restart cuts it);
+  hide the demo sign-in buttons for company use; 30-real-question quality pass; the leave test's
+  date problem.
+- **Next**: operator to choose.
+
+## 2026-11-27 (evening): page-by-page lists built (committed in `078fd9e`)
 - **New**: Request Hub gap #5. The Tickets page and the Audit Log show 25 rows at a time with
   "Showing 26–50 of 340" and Previous / Next (new `/api/tickets/paged`,
   `/api/admin/audit-log/paged`; the old list endpoints are unchanged). The Overdue filter now runs
@@ -22,7 +81,7 @@ How the docs fit together:
 - **Next**: operator to choose. Open items: hide the demo sign-in buttons for company use;
   paused approvals are in memory (lost on restart); 30-real-question quality pass.
 
-## 2026-11-27 (later): ticket deadlines built, NOT yet committed
+## 2026-11-27 (later): ticket deadlines built (committed in `078fd9e`)
 - **New**: Request Hub gap #4. The team working a ticket can extend its deadline (1 hour to 90
   days, reason required; the employee sees the reason and gets a bell notification). Changing a
   ticket's priority restarts its deadline from that moment. Reports and the Overdue list follow
@@ -36,7 +95,7 @@ How the docs fit together:
   clean. 330 tests in all; full suite not run (it resets demo data).
 - **Next**: Request Hub gap #5, page-by-page lists (operator to confirm).
 
-## 2026-11-27: files on tickets (attachments) built, NOT yet committed
+## 2026-11-27: files on tickets (attachments) built (committed in `078fd9e`)
 - **New**: files on ticket messages (Request Hub gap #3). Whoever can write on a ticket can
   attach up to 5 files per message (10 MB each; pictures, PDF, Word, Excel, text; contents
   checked). A file on an internal note is staff-only. Pictures preview, every file has Download;

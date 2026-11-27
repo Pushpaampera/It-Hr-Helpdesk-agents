@@ -241,6 +241,41 @@ async def test_windows_password_reset_also_changes_the_helpdesk_sign_in(sent_cod
 
 @db
 @pytest.mark.asyncio
+async def test_the_temporary_password_never_reaches_the_saved_chat(sent_codes, monkeypatch):
+    """Paused chats are saved in the database (agents/graph.py, migration 0017). Everything the
+    chat hands to that store is recorded here: the temporary password must never be in it, and
+    nothing of the finished run stays saved."""
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    handed_over: list[str] = []
+    original_put, original_writes = AsyncPostgresSaver.aput, AsyncPostgresSaver.aput_writes
+
+    async def put(self, config, checkpoint, metadata, new_versions):
+        handed_over.append(repr(checkpoint) + repr(metadata))
+        return await original_put(self, config, checkpoint, metadata, new_versions)
+
+    async def put_writes(self, config, writes, task_id, task_path=""):
+        handed_over.append(repr(writes))
+        return await original_writes(self, config, writes, task_id, task_path)
+
+    monkeypatch.setattr(AsyncPostgresSaver, "aput", put)
+    monkeypatch.setattr(AsyncPostgresSaver, "aput_writes", put_writes)
+
+    run_id, _ = await _start(_user(HANNAH), "I forgot my VPN password")
+    await _reply(run_id, "Yes")
+    final = _final(await _reply(run_id, sent_codes.codes[0]))
+    temp = final["answer"].split("`")[1]
+    assert temp and "Your temporary Windows / VPN login password:" in final["answer"]  # the person still sees it
+    assert handed_over, "the chat was saved while it waited for the code"
+    assert not any(temp in saved for saved in handed_over)
+    with get_engine().connect() as conn:
+        left = sum(conn.execute(text(f"SELECT count(*) FROM {t} WHERE thread_id = :r"), {"r": run_id}).scalar_one()
+                   for t in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"))
+    assert left == 0
+
+
+@db
+@pytest.mark.asyncio
 async def test_forgotten_mail_password_sends_the_code_to_the_personal_email(sent_codes):
     emma = _user(EMMA)
     helpdesk_before = _password_hash(EMMA)

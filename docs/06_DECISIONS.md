@@ -1,5 +1,58 @@
 # 06 — Decision Log
 
+### 2026-11-27 — Resubmitting a rejected access request: a new linked request, 3 tries
+**Decision** (`routers/approvals.py`, migration `0019`; operator chose step 1 of Claude's plan):
+- **A new approval, not reopening the old one**: both attempts and both decisions stay in the
+  history and the audit log; reports and counts see a real new pending request.
+- **Same admin if still active**: they know the context. Otherwise the least-loaded admin.
+- **Detail required, level may change**: most rejections are "too much access" or "why?"; a
+  resend has to answer that. Once per rejection (unique index) and 3 attempts in all, so it
+  can't become nagging; after that, talk to IT support.
+- **Not tied to the chat**: the original chat already finished with the rejection, so the resend
+  is decided like any request and the person hears by bell / email (linking to My requests).
+- **My requests for every role**: anyone can ask the assistant for access, and nobody could see
+  their requests before.
+- **Step 2 left for later**: choosing approvers, several approvers and "wrong approver" need an
+  "approver" permission that doesn't exist yet (only admins approve today).
+
+### 2026-11-27 — Ticket followers (CC): read only, IT / General only, own lists unchanged
+**Decision** (`routers/tickets.py`, migration `0018`; operator agreed to Claude's suggestions):
+- **Read only**: following is for staying informed. Writing stays between the employee and the
+  team, so a ticket keeps one clear conversation. No staff notes, no AI conversation.
+- **Never HR tickets**: pay and personal matters stay private to the employee and HR. The rule is
+  in `_visible` itself (not only in "add"), so a follower row can never open an HR ticket, even if
+  a ticket's category changes.
+- **Followed tickets only under "Following"**: the Overview pages and the chat side panel count
+  "your tickets" from the plain list; mixing followed ones in would have changed those numbers.
+- **Bell only, team updates only**: replies, resolution, extension, reopen. Not internal notes
+  or the employee's own messages: enough to stay informed without noise or extra email.
+- **Finding people**: name search with 2+ letters, 8 results, no emails, and only for people
+  who may add followers to that ticket, so it can't be used to list the company.
+
+### 2026-11-27 — Paused chats saved in PostgreSQL (replaces the in-memory `MemorySaver`)
+**Decision** (`agents/graph.py`, migration `0017`; supersedes the 2026-11-03 `MemorySaver` entry
+below, which already said "a real deployment would swap in a Postgres-backed checkpointer"):
+- **The official `langgraph-checkpoint-postgres`, pinned 2.0.25**: the newest 2.x that needs no
+  other upgrade (it requires `langgraph-checkpoint` >= 2.1.2, exactly what's installed with
+  `langgraph` 0.2.34). A hand-written saver would have to track LangGraph's internals.
+- **Its tables come from our own migration**, not its `setup()` at run time: every table is made
+  by `poetry run migrate`, as the project rule says. `checkpoint_migrations` records the steps
+  as done so the package never repeats them.
+- **One connection per chat turn** (`AsyncPostgresSaver.from_conn_string`), opened and closed in
+  the event loop that uses it: no pool shared across event loops (tests, the evaluation runner and
+  the app all run chats in different loops). Async state calls only (`aget_state`,
+  `aupdate_state`): the async saver refuses sync calls from inside the loop.
+- **Delete when done**: a finished, failed or abandoned run's saved state is deleted, so the
+  tables only hold chats that can still continue. A failed delete is logged, never breaks a chat.
+- **No secret in the saved state**: the temporary password from a reset used to sit in
+  `state["answer"]` (only in memory then). Saving the state in the database would have written
+  it there, so it now lives only in `RunContext.private_answer` for the one step that shows it;
+  `state["answer"]` holds the password-free text (which traces already used). A test records
+  everything handed to the store during a real reset and checks the password is never in it.
+- **Not changed**: the live event stream to an open chat window stays in memory per process, so
+  a restart still cuts that window's connection (the run carries on; approval results still reach
+  the employee by bell / email). Sharing it across processes is a separate, bigger change.
+
 ### 2026-11-27 — Page-by-page lists: new endpoints beside the old ones; overdue in SQL
 **Decision** (`routers/tickets.py`, `routers/admin.py`, `components/ui/Pager.tsx`; operator: 25
 per page):

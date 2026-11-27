@@ -20,7 +20,7 @@ def get(approval_id: str) -> dict | None:
     with engine.connect() as conn:
         row = conn.execute(
             text(
-                """SELECT id, run_id, type, status, approver_id, requester_id, payload, decided_at, created_at
+                """SELECT id, run_id, type, status, approver_id, requester_id, payload, comment, decided_at, created_at
                    FROM approvals WHERE id = :id"""
             ),
             {"id": approval_id},

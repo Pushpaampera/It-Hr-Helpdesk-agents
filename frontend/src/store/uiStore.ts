@@ -12,7 +12,9 @@
  *
  * `reduceMotion` keeps its original name: framer-motion helpers (src/design/motion.ts, Reveal,
  * the page transitions) read it, and it starts from the operating system's "reduce motion"
- * setting when the person has never chosen one. */
+ * setting when the person has never chosen one. applyToDocument also switches every
+ * framer-motion animation off with it (MotionGlobalConfig.skipAnimations). */
+import { MotionGlobalConfig } from "framer-motion";
 import { create } from "zustand";
 
 const STORAGE_KEY = "ampera.accessibility";
@@ -103,6 +105,10 @@ function applyToDocument(p: Preferences) {
   root.dataset.readableFont = String(p.readableFont);
   root.dataset.spacing = String(p.extraSpacing);
   root.dataset.reduceMotion = String(p.reduceMotion);
+  // "Stop animations" also has to reach framer-motion: its animations run in JavaScript, so the
+  // CSS rule in tokens.css can't stop them. With this on, every framer-motion animation (page
+  // fades, cards sliding in) jumps straight to its end. Off by default, so animations play as usual.
+  MotionGlobalConfig.skipAnimations = p.reduceMotion;
 }
 
 function persist(key: string, p: Preferences) {

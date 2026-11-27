@@ -3,10 +3,11 @@
 Test inventory updated 2026-11-27. The golden-set history below is from Phase 4-12 and hasn't
 been re-run since.
 
-## Current test suite (345 tests, `pytest --collect-only`, 2026-11-27)
+## Current test suite (375 tests, `pytest --collect-only`, 2026-11-27)
 | File | Tests | What it covers |
 |------|-------|----------------|
 | `test_agents_graph.py` | 19 | Full chat graph: IT/HR answers with sources, actions, approvals pause/resume, guard blocking, tickets |
+| `test_approval_resubmit.py` | 11 | Resubmitting a rejected access request: my own list, new linked request to the same admin, level change, once per rejection, only rejected / own, detail and level checked, 3 attempts, "Waiting for me" with the earlier reason, deciding a resent one notifies |
 | `test_auth_api.py` | 12 | Login for every demo role, bad password / missing token, role enforcement, run ownership |
 | `test_clarify.py` | 25 | Vague questions get a clarifying question with one-click options |
 | `test_health.py` | 1 | `/api/health` |
@@ -14,19 +15,21 @@ been re-run since.
 | `test_leave_request.py` | 35 | Step-by-step leave requests: dates, reasons, overlaps, confirm/cancel |
 | `test_login_security.py` | 12 | Sign-in throttling per account / per computer, same answer for unknown emails, security headers, production mode |
 | `test_paging.py` | 15 | Page-by-page Tickets and Audit Log: pages together = the full list for every role and filter, newest first, no repeats; past-the-end and page 0; admin only for the audit log |
-| `test_password_reset.py` | 57 | Company account password help: codes, temporary passwords, blocking, IT resets |
+| `test_paused_chats.py` | 5 | Paused chats in PostgreSQL: an access request started in one process is finished by another after approval (a real restart); finished and abandoned chats leave nothing saved; a decision with nothing saved closes the run quietly |
+| `test_password_reset.py` | 58 | Company account password help: codes, temporary passwords, blocking, IT resets |
 | `test_payslip.py` | 18 | Own payslip in chat, other people's blocked |
 | `test_policies.py` | 17 | Company Policies: HR / IT support manage only their own, upload checks, versions, remove = hide, notifications |
 | `test_reports.py` | 64 | Reports: HR/admin-only access, HR forced to HR data, period/team validation, figures add up (summary = sum of months = breakdown), CSV/Excel downloads, formula-injection protection. Read-only |
 | `test_retrieval.py` | 4 | Search ranking (exact error codes first, department filter) |
 | `test_ticket_attachments.py` | 23 | Ticket files: who can add / see / download / remove, staff-only files on internal notes, size / count / type limits, fake or unsafe files refused, nothing saved on refusal |
+| `test_ticket_cc.py` | 13 | Ticket followers: who can add / remove, read only (no messages, changes, files), no staff notes, never HR tickets (even with a row), followed tickets only under Following, bell-only notifications on team updates, name search |
 | `test_ticket_deadlines.py` | 15 | Ticket deadlines: standard deadline unchanged, team extends with a reason (employee told), extensions add up, extended ticket no longer overdue (page, list, Reports), past result / bad hours / no reason refused, only the team, priority change restarts from now |
 | `test_ticket_visibility.py` | 12 | Who can see and change which tickets |
 | `test_users.py` | 8 | People page: admin only, first password, unique emails, no self-lockout, deactivate returns work to the queue |
 
 **Last full result: 191 passed** (2026-11-20, `docs/07_CHANGELOG.md`). `test_reports.py` was added
 later and run on its own: **64 passed** (2026-11-23, with `--noconftest`, so no demo-data reset;
-it only reads). The full suite (now 345) has not been run together since; newer files were run
+it only reads). The full suite (now 375) has not been run together since; newer files were run
 with `--noconftest` (results in `docs/07_CHANGELOG.md`). Tests run against the real
 dev database in mock mode with email off, then run `reset-demo` (`tests/conftest.py`).
 

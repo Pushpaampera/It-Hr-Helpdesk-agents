@@ -108,10 +108,13 @@ captions themselves are live in every chat turn and in Control Room's live feed 
    (anonymised for non-admins), built in Phase 4 and consumed for the first time by Phase 11's
    Control Room live feed.
 
-Pause/resume relies on a **module-level singleton `MemorySaver`** checkpointer (in-memory, not
-persisted to disk) — acceptable for a local demo since the backend process doesn't restart
-between a pause and its resume, but it means a server restart loses any run that's mid-approval.
-See `docs/06_DECISIONS.md`.
+Pause/resume saves where a run stopped in **PostgreSQL** (LangGraph's `AsyncPostgresSaver`,
+tables from migration `0017`, since 2026-11-27; before that an in-memory `MemorySaver`). A paused
+chat (waiting for an approval, a yes / no, a reset code or a leave detail) survives a backend
+restart and can be resumed by any backend process. A run's saved state is deleted when it
+finishes, fails or is abandoned. Secrets (a temporary password) are never put in the graph state.
+The live event stream to an open chat window is still in memory (`agents/events.py`), so a
+restart cuts that window's connection; the run itself carries on. See `docs/06_DECISIONS.md`.
 
 ## Frontend ↔ event mapping
 See `docs/04_FRONTEND.md`'s "Frontend ↔ event mapping" section (the authoritative, kept-current

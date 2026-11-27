@@ -8,15 +8,21 @@ anything, emails a code and waits for it: each of those waits is a NodeInterrupt
 person's next chat message, like the confirm_resolution/offer_ticket gates.
 
 request_access pauses the graph via a LangGraph NodeInterrupt; approvals.decide() in the
-routers layer resumes it. A module-level MemorySaver checkpointer keeps paused-run state across
-the two separate HTTP requests (the demo's own process never restarts between them — see
-docs/06_DECISIONS.md for why this is an acceptable simplification for a local demo).
+routers layer resumes it. Where a paused run stopped is saved in PostgreSQL (LangGraph's
+AsyncPostgresSaver, tables from migration 0017, one connection per chat turn), so a paused chat
+survives a backend restart and can be resumed by any backend process. A run's saved state is
+deleted when it finishes, fails or is abandoned, so only waiting chats are kept.
+
+Secrets never go into the graph state, because the state is saved in the database: a temporary
+password is held in RunContext.private_answer for the one step that shows it.
 """
 import asyncio
+import logging
 import re
+from contextlib import asynccontextmanager
 from typing import NotRequired, TypedDict
 
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.errors import NodeInterrupt
 from langgraph.graph import END, StateGraph
 
@@ -34,12 +40,41 @@ from app.agents import supervisor as supervisor_agent
 from app.agents import ticketing as ticketing_agent
 from app.agents.events import EventSink, drop_queue, get_queue
 from app.agents.runs_store import create_run, get_run, last_event_seq, update_run
+from app.db import psycopg_conninfo
 from app.mock_apis import approvals as approvals_api
 from app.mock_apis import company_accounts, hr_system, it_system, log_action
 from app.mock_apis.directory import get_user
 from app import observability
 
-_CHECKPOINTER = MemorySaver()
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _checkpointer():
+    """Where paused chats are kept (PostgreSQL, migration 0017). One connection per chat turn,
+    opened in the event loop that uses it and closed straight after."""
+    async with AsyncPostgresSaver.from_conn_string(psycopg_conninfo()) as saver:
+        yield saver
+
+
+async def _forget(saver: AsyncPostgresSaver, run_id: str) -> None:
+    """Deletes a run's saved place once nothing will resume it. Housekeeping only: a failure is
+    logged and never breaks the chat (the rows are just left behind; `reset-demo` clears them)."""
+    try:
+        await saver.adelete_thread(run_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("Couldn't delete the saved state of run %s", run_id, exc_info=True)
+
+
+async def discard_paused_run(run_id: str) -> None:
+    """Deletes a run's saved place (the person moved on to a new question instead of answering)."""
+    try:
+        async with _checkpointer() as saver:
+            await _forget(saver, run_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("Couldn't delete the saved state of run %s", run_id, exc_info=True)
+
 
 # Keyword classifiers for the "did this solve your problem?" / "want a ticket?" confirmation
 # gates. Deliberately simple regex, not an LLM call — LLM_MOCK_MODE must stay deterministic and
@@ -118,8 +153,6 @@ class AgentState(TypedDict):
     offer_intro: NotRequired[str]
     # Who wrote the final answer when it isn't the route's specialist ("action" = Atlas).
     author: NotRequired[str]
-    # What traces/logs get instead of the answer when the answer holds a secret.
-    trace_answer: NotRequired[str]
 
 
 class RunContext:
@@ -127,9 +160,14 @@ class RunContext:
         self.run_id = run_id
         self.user = user
         self.sink = sink
+        # An answer holding a secret (a temporary password), shown to the person in place of
+        # state["answer"]. Kept only here, in memory, for the step that shows it: the graph
+        # state is saved in the database and must never contain it. state["answer"] holds the
+        # same reply without the password (what traces get).
+        self.private_answer: str | None = None
 
 
-def build_graph(ctx: RunContext):
+def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
     async def node_guard(state: AgentState) -> dict:
         await ctx.sink.emit("guard", "working")
         result = guard_agent.check(state["query"], ctx.user)
@@ -474,10 +512,11 @@ def build_graph(ctx: RunContext):
                               f"Your {account} password was reset in the HelpDesk assistant after you confirmed the code "
                               f"sent to your email. The temporary password works until {expires} and must be changed "
                               "when you sign in. If this wasn't you, contact IT support right away.")
+                    # The reply with the password is shown from memory only (see RunContext).
+                    ctx.private_answer = pw_reset.success_reply(system, person, issued["temporary_password"],
+                                                                issued["expires_at"])
                     return {"user_reply": None, "unresolved": False, "sources": [], "author": "action",
-                            "answer": pw_reset.success_reply(system, person, issued["temporary_password"],
-                                                             issued["expires_at"]),
-                            "trace_answer": pw_reset.success_reply_for_trace(system)}
+                            "answer": pw_reset.success_reply_for_trace(system)}
                 if outcome == "expired":
                     await _ask(pw_reset.EXPIRED_CODE_PROMPT, pw_reset.CODE_GATE)
                 if tries_left > 0:
@@ -758,7 +797,7 @@ def build_graph(ctx: RunContext):
     async def node_feedback(state: AgentState) -> dict:
         resolved = not state.get("unresolved", False)
         await ctx.sink.emit_final(
-            answer=state.get("answer", "I'm not sure how to help with that."),
+            answer=ctx.private_answer or state.get("answer", "I'm not sure how to help with that."),
             sources=state.get("sources", []), route=state.get("route"), resolved=resolved,
             ticket_number=state.get("ticket_number"), suggestions=state.get("suggestions") or None,
             agent=state.get("author"),
@@ -778,8 +817,8 @@ def build_graph(ctx: RunContext):
             route=state.get("route"), status="escalated" if state.get("ticket_number") else "resolved",
             outcome=outcome,
         )
-        # Never send a temporary password to traces: trace_answer replaces such an answer.
-        observability.trace_run_end(ctx.run_id, outcome, state.get("trace_answer") or state.get("answer", ""))
+        # Traces get state["answer"], which never holds a temporary password (see RunContext).
+        observability.trace_run_end(ctx.run_id, outcome, state.get("answer", ""))
         return {"ended": True}
 
     graph = StateGraph(AgentState)
@@ -861,15 +900,16 @@ def build_graph(ctx: RunContext):
     graph.add_edge("ticketing", "feedback")
     graph.add_edge("feedback", END)
 
-    return graph.compile(checkpointer=_CHECKPOINTER)
+    return graph.compile(checkpointer=checkpointer)
 
 
 async def _settle_or_pause(run_id: str, queue: asyncio.Queue, graph, config: dict) -> None:
     """After a successful ainvoke(), figure out whether the graph finished, is waiting on a
     admin approval (leave the queue open — the decision may arrive via a completely separate
     HTTP request), or is waiting on the user's own next chat message (close this SSE turn; the
-    next POST /chat/stream on this conversation will detect and resume the paused run)."""
-    snapshot = graph.get_state(config)
+    next POST /chat/stream on this conversation will detect and resume the paused run). A
+    finished run's saved state is deleted: nothing will resume it."""
+    snapshot = await graph.aget_state(config)
     next_node = snapshot.next[0] if snapshot.next else None
 
     if next_node == "action":
@@ -883,6 +923,17 @@ async def _settle_or_pause(run_id: str, queue: asyncio.Queue, graph, config: dic
         return
 
     # Finished — node_feedback already wrote the terminal status/outcome itself.
+    await _forget(graph.checkpointer, run_id)
+    drop_queue(run_id)
+    await queue.put(None)
+
+
+async def _fail(run_id: str, queue: asyncio.Queue, sink: EventSink, graph, exc: Exception) -> None:
+    """A run that raised: tell the chat, mark it failed, forget its saved state, end the stream."""
+    await sink.emit_error(str(exc))
+    update_run(run_id, status="failed", outcome="error")
+    await _forget(graph.checkpointer, run_id)
+    # End this chat turn's stream, or the chat would wait forever for more events.
     drop_queue(run_id)
     await queue.put(None)
 
@@ -895,26 +946,23 @@ async def start_chat(user: dict, query: str, conversation_id: str | None, run_id
     create_run(run_id, user["id"], conversation_id, query)
     observability.trace_run_start(run_id, user["id"], query)
     ctx = RunContext(run_id, user, sink)
-    graph = build_graph(ctx)
     config = {"configurable": {"thread_id": run_id}}
 
-    try:
-        await graph.ainvoke(
-            # Agents read the message with likely typos fixed ("sicck leave tomorow"); the chat and
-            # history keep the person's own words.
-            {"run_id": run_id, "user_id": user["id"], "query": spelling.correct(query), "original_query": query,
-             "clarified": clarified},
-            config=config,
-        )
-    except Exception as exc:  # noqa: BLE001
-        await sink.emit_error(str(exc))
-        update_run(run_id, status="failed", outcome="error")
-        # End this chat turn's stream, or the chat would wait forever for more events.
-        drop_queue(run_id)
-        await queue.put(None)
-        return
+    async with _checkpointer() as saver:
+        graph = build_graph(ctx, saver)
+        try:
+            await graph.ainvoke(
+                # Agents read the message with likely typos fixed ("sicck leave tomorow"); the chat and
+                # history keep the person's own words.
+                {"run_id": run_id, "user_id": user["id"], "query": spelling.correct(query), "original_query": query,
+                 "clarified": clarified},
+                config=config,
+            )
+        except Exception as exc:  # noqa: BLE001
+            await _fail(run_id, queue, sink, graph, exc)
+            return
 
-    await _settle_or_pause(run_id, queue, graph, config)
+        await _settle_or_pause(run_id, queue, graph, config)
 
 
 async def resume_after_approval(run_id: str, approved: bool) -> None:
@@ -926,21 +974,28 @@ async def resume_after_approval(run_id: str, approved: bool) -> None:
     run = get_run(run_id)
     user = {"id": str(run["user_id"])} if run else {"id": None}
     ctx = RunContext(run_id, user, sink)
-    graph = build_graph(ctx)
     config = {"configurable": {"thread_id": run_id}}
 
-    try:
-        graph.update_state(config, {"approved": approved})
-        await graph.ainvoke(None, config=config)
-    except Exception as exc:  # noqa: BLE001
-        await sink.emit_error(str(exc))
-        update_run(run_id, status="failed", outcome="error")
-        # End this chat turn's stream, or the chat would wait forever for more events.
-        drop_queue(run_id)
-        await queue.put(None)
-        return
+    async with _checkpointer() as saver:
+        graph = build_graph(ctx, saver)
+        if not (await graph.aget_state(config)).next:
+            # Nothing saved to continue (a run paused before saved chats existed, or one already
+            # finished). The decision itself is recorded and the requester is told by
+            # bell / email (routers/approvals.py); just don't leave the run waiting forever.
+            if run and run["status"] == "awaiting_approval":
+                update_run(run_id, status="resolved", outcome="moved_on")
+            drop_queue(run_id)
+            await queue.put(None)
+            return
 
-    await _settle_or_pause(run_id, queue, graph, config)
+        try:
+            await graph.aupdate_state(config, {"approved": approved})
+            await graph.ainvoke(None, config=config)
+        except Exception as exc:  # noqa: BLE001
+            await _fail(run_id, queue, sink, graph, exc)
+            return
+
+        await _settle_or_pause(run_id, queue, graph, config)
 
 
 async def resume_after_user_reply(run_id: str, user_reply: str, queue: "asyncio.Queue | None" = None) -> None:
@@ -955,28 +1010,25 @@ async def resume_after_user_reply(run_id: str, user_reply: str, queue: "asyncio.
     run = get_run(run_id)
     user = {"id": str(run["user_id"])} if run else {"id": None}
     ctx = RunContext(run_id, user, sink)
-    graph = build_graph(ctx)
     config = {"configurable": {"thread_id": run_id}}
 
-    if not graph.get_state(config).next:
-        # The paused step only lives in this process's memory (see the module docstring); after a
-        # server restart it's gone. Say so plainly instead of leaving the chat hanging.
-        pw_reset.cancel_open_for_run(run_id)
-        update_run(run_id, status="resolved", outcome="moved_on")
-        await sink.emit_error("That step timed out because the assistant was restarted. Please ask your question again.")
-        drop_queue(run_id)
-        await queue.put(None)
-        return
+    async with _checkpointer() as saver:
+        graph = build_graph(ctx, saver)
+        if not (await graph.aget_state(config)).next:
+            # Nothing saved to continue (a run that paused before saved chats existed). Say so
+            # plainly instead of leaving the chat hanging.
+            pw_reset.cancel_open_for_run(run_id)
+            update_run(run_id, status="resolved", outcome="moved_on")
+            await sink.emit_error("That step timed out because the assistant was restarted. Please ask your question again.")
+            drop_queue(run_id)
+            await queue.put(None)
+            return
 
-    try:
-        graph.update_state(config, {"user_reply": user_reply})
-        await graph.ainvoke(None, config=config)
-    except Exception as exc:  # noqa: BLE001
-        await sink.emit_error(str(exc))
-        update_run(run_id, status="failed", outcome="error")
-        # End this chat turn's stream, or the chat would wait forever for more events.
-        drop_queue(run_id)
-        await queue.put(None)
-        return
+        try:
+            await graph.aupdate_state(config, {"user_reply": user_reply})
+            await graph.ainvoke(None, config=config)
+        except Exception as exc:  # noqa: BLE001
+            await _fail(run_id, queue, sink, graph, exc)
+            return
 
-    await _settle_or_pause(run_id, queue, graph, config)
+        await _settle_or_pause(run_id, queue, graph, config)

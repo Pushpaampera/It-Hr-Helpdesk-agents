@@ -8,6 +8,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 
 
+def psycopg_conninfo() -> str:
+    """DATABASE_URL as plain psycopg (v3) connection info (postgresql://...), for code that
+    opens its own psycopg connection (LangGraph's saved chats, agents/graph.py)."""
+    return get_settings().DATABASE_URL.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
 def _psycopg_url(raw: str) -> str:
     """Normalize a postgresql:// URL to use the psycopg3 driver."""
     if raw.startswith("postgresql://"):

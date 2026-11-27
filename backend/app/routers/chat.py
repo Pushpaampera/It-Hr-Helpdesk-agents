@@ -16,7 +16,7 @@ from app.agents import leave_request as leave
 from app.agents import password_reset as pw_reset
 from app.agents.spelling import correct as fix_spelling
 from app.agents.events import load_events_for_run, new_run_id
-from app.agents.graph import is_gate_reply, resume_after_user_reply, start_chat
+from app.agents.graph import discard_paused_run, is_gate_reply, resume_after_user_reply, start_chat
 from app.agents.runs_store import (
     find_awaiting_reply_run, find_pending_clarification, get_run, save_message, update_run,
 )
@@ -119,6 +119,7 @@ async def chat_stream(req: ChatRequest, current_user: User = Depends(get_current
             if leave_step:
                 leave.cancel_open_for_run(str(awaiting["id"]))
             update_run(str(awaiting["id"]), status="resolved", outcome="moved_on")
+            await discard_paused_run(str(awaiting["id"]))  # nothing will resume it now
             awaiting = None
 
     if awaiting:

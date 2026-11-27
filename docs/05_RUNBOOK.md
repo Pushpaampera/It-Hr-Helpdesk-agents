@@ -11,7 +11,7 @@ poetry install
 # DATABASE_URL must point at a Postgres database you control. This machine runs Postgres 17
 # locally on port 5433 (not the default 5432) — confirm with `pg_lsclusters`.
 
-poetry run migrate     # creates the pgvector extension + all 33 tables (migrations 0001-0016)
+poetry run migrate     # creates the pgvector extension + all 38 tables (migrations 0001-0019)
 poetry run seed          # generates + embeds all seed data (idempotent, ~10-15s after models
                           # are already downloaded once)
 poetry run dev          # backend on http://localhost:8000
@@ -104,6 +104,10 @@ database, never anything containing real data.
 - Someone locked out by wrong passwords: wait `LOGIN_WINDOW_MINUTES` (15), or clear their rows:
   `DELETE FROM login_attempts WHERE email = '<their email, lower-case>'`. `reset-demo` clears all.
 - Before company use, hide the sign-in page's "Quick sign-in" demo buttons and demo password.
+- **Paused chats** (migration `0017`) are kept in the database, so restarting the backend (an
+  update, maintenance) no longer loses a chat waiting for an approval or a reply, and several
+  backend processes can share the work. Each chat turn opens one extra short-lived database
+  connection. The live stream to an open chat window is still per process (see `HANDOFF.md`).
 - **Ticket files** (migration `0015`) are kept in the database, so the normal database backup
   includes them. The app accepts up to 5 files of 10 MB in one message; set the proxy / web
   server's request size limit to about 60 MB (e.g. nginx `client_max_body_size 60m;`) so bigger

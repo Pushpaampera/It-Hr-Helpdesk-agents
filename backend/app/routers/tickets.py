@@ -20,6 +20,12 @@ Deadlines: a ticket is due its priority's hours after it was raised (agents/tick
 working it can extend the deadline with a reason the employee sees; changing the priority
 restarts the deadline from that moment. Both are stored in tickets.due_at.
 
+Followers (CC): the person who raised an IT / General ticket, or the team working it, can add
+colleagues. A follower can read the ticket (never staff-only notes or the AI conversation) and gets
+a bell on the team's replies, the resolution, a deadline extension and a reopen; they can't write
+or change anything, and can stop following. Never on HR tickets (checked in _visible). Followed
+tickets show in the lists only under scope 'following'.
+
 Files (attachments): anyone who can post a message can send files with it (up to 5, 10 MB each,
 types checked in app/ticket_files.py). A file has its message's visibility, so a file on an
 internal note is staff-only. Downloading uses the same rules as seeing the ticket. The person who
@@ -56,16 +62,27 @@ MAX_TEXT = 4000
 
 # ---------- access rules ----------
 
-def _visible(user: User) -> tuple[str, dict]:
-    """SQL condition (on tickets t JOIN users u) for the tickets this user may see."""
-    if user.role == "admin":
-        return "TRUE", {}
+# A ticket this person follows (CC). Never an HR ticket: HR matters stay between the employee and
+# HR, so the category is checked here, where every access goes through.
+FOLLOWING_SQL = ("(t.category <> 'HR' AND EXISTS "
+                 "(SELECT 1 FROM ticket_cc f WHERE f.ticket_id = t.id AND f.user_id = :uid))")
+MAX_FOLLOWERS = 10
+
+
+def _visible(user: User, include_followed: bool = True) -> tuple[str, dict]:
+    """SQL condition (on tickets t JOIN users u) for the tickets this user may see. Followed (CC)
+    tickets count too, unless `include_followed` is False (the lists show them only under
+    "Following", so the Overview pages and "my tickets" counts stay the person's own)."""
     params = {"uid": str(user.id)}
+    if user.role == "admin":
+        return "TRUE", params
     if user.role == "it_support":
-        return f"({TEAM_CATEGORY_SQL['it_support']} OR t.assignee_id = :uid OR t.user_id = :uid)", params
-    if user.role == "hr":
-        return f"({TEAM_CATEGORY_SQL['hr']} OR t.assignee_id = :uid OR t.user_id = :uid)", params
-    return "t.user_id = :uid", params
+        base = f"({TEAM_CATEGORY_SQL['it_support']} OR t.assignee_id = :uid OR t.user_id = :uid)"
+    elif user.role == "hr":
+        base = f"({TEAM_CATEGORY_SQL['hr']} OR t.assignee_id = :uid OR t.user_id = :uid)"
+    else:
+        base = "t.user_id = :uid"
+    return (f"({base} OR {FOLLOWING_SQL})" if include_followed else base), params
 
 
 def _can_manage(ticket: dict, user: User) -> bool:
@@ -99,8 +116,9 @@ def _load_ticket(db: Session, ticket_id: str, user: User) -> dict:
 
 
 def can_view_run(db: Session, run_id: str, user: User) -> bool:
-    """IT support may open an agent run only when it belongs to a ticket they can see."""
-    visible, params = _visible(user)
+    """IT support may open an agent run only when it belongs to a ticket they can see (as staff,
+    not as a follower: the conversation behind a ticket is for the people working it)."""
+    visible, params = _visible(user, include_followed=False)
     return db.execute(
         text(f"SELECT 1 FROM tickets t JOIN users u ON u.id = t.user_id WHERE t.run_id = :rid AND {visible} LIMIT 1"),
         {"rid": run_id, **params},
@@ -173,6 +191,40 @@ def _with_attachments(db: Session, ticket_id: str, events: list[dict], user: Use
     return [{**e, "attachments": by_event.get(str(e["id"]), [])} for e in events]
 
 
+def _followers(db: Session, ticket_id: str) -> list[dict]:
+    rows = db.execute(
+        text("""SELECT f.user_id, u.name, u.department, u.title, f.added_by_name, f.created_at
+                  FROM ticket_cc f JOIN users u ON u.id = f.user_id
+                 WHERE f.ticket_id = :id ORDER BY f.created_at, u.name"""),
+        {"id": ticket_id},
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def _is_follower(db: Session, ticket_id: str, user: User) -> bool:
+    return db.execute(text("SELECT 1 FROM ticket_cc WHERE ticket_id = :t AND user_id = :u"),
+                      {"t": ticket_id, "u": str(user.id)}).first() is not None
+
+
+def _can_add_followers(ticket: dict, user: User) -> bool:
+    """The person who raised it and the team working it; never on an HR ticket."""
+    if ticket["category"] == "HR":
+        return False
+    return str(ticket["user_id"]) == str(user.id) or _can_manage(ticket, user)
+
+
+def _tell_followers(db: Session, ticket: dict, background: BackgroundTasks, title: str, body: str,
+                    exclude: str | None = None) -> None:
+    """A bell notification (never email) for everyone following the ticket, about an update from
+    the team. Nothing for HR tickets (they have no followers who can see them)."""
+    if ticket["category"] == "HR":
+        return
+    ids = db.execute(text("SELECT user_id FROM ticket_cc WHERE ticket_id = :t"), {"t": str(ticket["id"])}).scalars().all()
+    for uid in ids:
+        if str(uid) != exclude:
+            background.add_task(notify, str(uid), "ticket_followed", title, body[:600], _link(str(ticket["id"])), False, False)
+
+
 def _detail(db: Session, ticket_id: str, user: User) -> dict:
     ticket = _load_ticket(db, ticket_id, user)
     staff_view = _staff_view(ticket, user)
@@ -202,11 +254,14 @@ def _detail(db: Session, ticket_id: str, user: User) -> dict:
         "ticket": {**ticket, **_sla(ticket)},
         "events": _with_attachments(db, ticket_id, [dict(e) for e in events], user),
         "consults": consults,
+        "followers": _followers(db, ticket_id),
         "permissions": {
             "can_manage": _can_manage(ticket, user),
             "is_requester": str(ticket["user_id"]) == str(user.id),
             "staff_view": staff_view,
             "can_answer_consult": user.role == "admin" and any(c["status"] == "open" for c in consults),
+            "is_follower": _is_follower(db, ticket_id, user),
+            "can_add_followers": _can_add_followers(ticket, user),
         },
     }
 
@@ -218,7 +273,8 @@ PAGE_SIZE = 25
 _LIST_COLUMNS = """t.id, t.number, t.user_id, u.name AS user_name, u.department AS user_department,
                    t.category, t.priority, t.status, t.summary, t.assignee_id, a.name AS assignee_name,
                    t.waiting_on, t.resolved_at, t.created_at, t.due_at,
-                   (SELECT count(*) FROM ticket_consults c WHERE c.ticket_id = t.id AND c.status = 'open') AS open_consults"""
+                   (SELECT count(*) FROM ticket_consults c WHERE c.ticket_id = t.id AND c.status = 'open') AS open_consults,
+                   EXISTS (SELECT 1 FROM ticket_cc f WHERE f.ticket_id = t.id AND f.user_id = :uid) AS following"""
 _LIST_FROM = """FROM tickets t JOIN users u ON u.id = t.user_id
                LEFT JOIN users a ON a.id = t.assignee_id"""
 
@@ -226,8 +282,12 @@ _LIST_FROM = """FROM tickets t JOIN users u ON u.id = t.user_id
 def _list_filter(user: User, status: str | None, category: str | None, scope: str | None) -> tuple[str, dict]:
     """The WHERE clause (and its parameters) for a ticket list: what this person may see, narrowed
     by status, category and scope. Shared by the full list and the page-by-page list."""
-    visible, params = _visible(user)
-    where = [visible]
+    if scope == "following":
+        visible, params = _visible(user)
+        where = [visible, FOLLOWING_SQL]
+    else:
+        visible, params = _visible(user, include_followed=False)
+        where = [visible]
     if status:
         where.append("t.status = :status")
         params["status"] = status
@@ -259,8 +319,9 @@ def list_tickets(
 ):
     """Every ticket this person can see (the Overview pages count from it; the Tickets page uses
     /paged). `scope` (staff): 'mine' = assigned to me, 'own' = ones I raised myself, 'unassigned',
-    'asked' = (admin) IT support / HR asked an admin for help on it, 'overdue'. Anything else =
-    everything I can see."""
+    'asked' = (admin) IT support / HR asked an admin for help on it, 'overdue'; (everyone)
+    'following' = tickets I was added to (CC). Anything else = everything I can see, without the
+    ones I only follow."""
     where, params = _list_filter(current_user, status, category, scope)
     rows = db.execute(
         text(f"SELECT {_LIST_COLUMNS} {_LIST_FROM} WHERE {where} ORDER BY t.created_at DESC"), params,
@@ -378,6 +439,8 @@ def update_ticket(
                 f"{current_user.name} resolved it: {resolution}\nNot fixed? Reply on the ticket and it will reopen.",
                 _link(ticket_id), True,
             )
+            _tell_followers(db, ticket, background, f"{number}, which you follow, is resolved",
+                            f"{current_user.name} resolved it: {resolution}", exclude=str(current_user.id))
         elif req.status == "closed":
             sets.append("resolved_at = COALESCE(resolved_at, now())")
             _event(db, ticket_id, current_user, "status_change", req.note or "Ticket closed.")
@@ -452,6 +515,103 @@ def claim_ticket(
     return _detail(db, ticket_id, current_user)
 
 
+# ---------- followers (CC) ----------
+
+@router.get("/{ticket_id}/followers/candidates")
+def follower_candidates(
+    ticket_id: str, q: str = Query("", max_length=80),
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """Colleagues whose name matches `q` (2+ characters), to add as followers: active people only,
+    not the requester or anyone already following. Name, department and job title (no emails).
+    Only for whoever may add followers to this ticket."""
+    ticket = _load_ticket(db, ticket_id, current_user)
+    if not _can_add_followers(ticket, current_user):
+        raise HTTPException(403, "Only the person who raised this ticket or the team working on it can add people")
+    term = q.strip()
+    if len(term) < 2:
+        return []
+    pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    rows = db.execute(
+        text("""SELECT id, name, department, title FROM users
+                 WHERE is_active AND id <> :requester AND name ILIKE :pattern
+                   AND id NOT IN (SELECT user_id FROM ticket_cc WHERE ticket_id = :t)
+                 ORDER BY name LIMIT 8"""),
+        {"requester": str(ticket["user_id"]), "pattern": pattern, "t": ticket_id},
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+class FollowerRequest(BaseModel):
+    user_id: UUID
+
+
+@router.post("/{ticket_id}/followers")
+def add_follower(
+    ticket_id: str, req: FollowerRequest, background: BackgroundTasks,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """Adds a colleague who can then read the ticket (not the staff-only notes) and gets a bell
+    notification on the team's updates. Up to 10 per ticket; not on HR tickets."""
+    ticket = _load_ticket(db, ticket_id, current_user)
+    if ticket["category"] == "HR":
+        raise HTTPException(400, "HR tickets are private to you and HR, so nobody else can be added.")
+    if not _can_add_followers(ticket, current_user):
+        raise HTTPException(403, "Only the person who raised this ticket or the team working on it can add people")
+    person = db.execute(text("SELECT id, name FROM users WHERE id = :id AND is_active"),
+                        {"id": str(req.user_id)}).mappings().first()
+    if not person:
+        raise HTTPException(404, "Person not found")
+    if str(person["id"]) == str(ticket["user_id"]):
+        raise HTTPException(400, f"{person['name']} raised this ticket, so they already get every update.")
+    count = db.execute(text("SELECT count(*) FROM ticket_cc WHERE ticket_id = :t"), {"t": ticket_id}).scalar_one()
+    if count >= MAX_FOLLOWERS:
+        raise HTTPException(400, f"A ticket can have up to {MAX_FOLLOWERS} people following it.")
+    added = db.execute(
+        text("""INSERT INTO ticket_cc (ticket_id, user_id, added_by, added_by_name)
+                VALUES (:t, :u, :by, :by_name) ON CONFLICT (ticket_id, user_id) DO NOTHING"""),
+        {"t": ticket_id, "u": str(person["id"]), "by": str(current_user.id), "by_name": current_user.name},
+    ).rowcount
+    if not added:
+        raise HTTPException(409, f"{person['name']} is already following this ticket.")
+    _event(db, ticket_id, current_user, "follower_added", f"{current_user.name} added {person['name']} to follow this ticket.")
+    db.commit()
+    background.add_task(
+        notify, str(person["id"]), "ticket_followed", f"{current_user.name} added you to ticket {ticket['number']}",
+        f"You can follow it on the Tickets page (Following): \"{ticket['summary'][:200]}\"",
+        _link(ticket_id), False, False,
+    )
+    return _detail(db, ticket_id, current_user)
+
+
+@router.delete("/{ticket_id}/followers/{user_id}")
+def remove_follower(
+    ticket_id: str, user_id: UUID,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """A follower stops following; the requester or the team can remove anyone. Returns the
+    ticket, or `{"stopped_following": true}` when the person can no longer see it."""
+    ticket = _load_ticket(db, ticket_id, current_user)
+    myself = str(user_id) == str(current_user.id)
+    if not myself and not (str(ticket["user_id"]) == str(current_user.id) or _can_manage(ticket, current_user)):
+        raise HTTPException(403, "Only the person who raised this ticket or the team working on it can remove people")
+    name = db.execute(text("SELECT name FROM users WHERE id = :id"), {"id": str(user_id)}).scalar()
+    removed = db.execute(text("DELETE FROM ticket_cc WHERE ticket_id = :t AND user_id = :u"),
+                         {"t": ticket_id, "u": str(user_id)}).rowcount
+    if not removed:
+        raise HTTPException(404, "They aren't following this ticket")
+    _event(db, ticket_id, current_user, "follower_removed",
+           f"{current_user.name} stopped following this ticket." if myself
+           else f"{current_user.name} removed {name} from the people following this ticket.")
+    db.commit()
+    try:
+        return _detail(db, ticket_id, current_user)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return {"stopped_following": True}
+        raise
+
+
 # ---------- deadline: extend it ----------
 
 MAX_EXTENSION_HOURS = 2160  # 90 days at a time
@@ -492,6 +652,8 @@ def extend_deadline(
             f"{current_user.name} extended the deadline by {more}. Reason: {reason}"[:600],
             _link(ticket_id), False, False,
         )
+    _tell_followers(db, ticket, background, f"{ticket['number']}, which you follow, needs a little more time",
+                    f"{current_user.name} extended the deadline by {more}. Reason: {reason}", exclude=str(current_user.id))
     return _detail(db, ticket_id, current_user)
 
 
@@ -619,6 +781,8 @@ def _post_message(
             title = (f"{current_user.name} needs more information on {number}" if kind == "question"
                      else f"{current_user.name} replied on {number}")
             background.add_task(notify, requester, "ticket_message", title, bell_text, _link(ticket_id), True)
+        _tell_followers(db, ticket, background, f"{current_user.name} replied on {number}, which you follow",
+                        bell_text, exclude=str(current_user.id))
         return event_id
 
     if not is_requester:
@@ -651,6 +815,9 @@ def _post_message(
         background.add_task(notify, str(ticket["assignee_id"]), "ticket_message", title, bell_text, _link(ticket_id), reopened)
     else:
         background.add_task(notify_role, team_for(ticket["category"]), "ticket_message", title, bell_text, _link(ticket_id), reopened)
+    if reopened:
+        _tell_followers(db, ticket, background, f"{number}, which you follow, was reopened",
+                        f"{current_user.name} says it isn't fixed yet.", exclude=str(current_user.id))
     return event_id
 
 

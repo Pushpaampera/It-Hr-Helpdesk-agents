@@ -1,7 +1,7 @@
 # HANDOFF.md — what the project is right now
 
-**Last updated: 2026-11-27** (files on tickets, ticket deadlines and page-by-page lists added, not yet committed; see
-`docs/07_CHANGELOG.md`. Everything before that is committed, up to `90dbc10`).
+**Last updated: 2026-11-27** (paused chats that survive a restart, CC on tickets, resubmitting rejected access requests and a working "Stop animations", not yet committed; files on tickets, ticket deadlines and page-by-page lists committed in `078fd9e`; see
+`docs/07_CHANGELOG.md`. Everything before that is committed, up to `078fd9e`).
 
 This file is the **current-state snapshot**: what exists today, who can do what, how to run it.
 It is rewritten, not appended to, whenever something it describes changes.
@@ -27,10 +27,10 @@ There is **no manager role** any more (replaced by IT support on 2026-11-19, mig
 
 | Role | Sidebar pages | What they do |
 |------|---------------|--------------|
-| employee | Overview, Ask the Assistant, Tickets, Talk to HR | Ask questions, request leave / access / payslips / password help, follow their tickets, raise private HR cases |
-| it_support | Overview, Ask the Assistant, Tickets, Password Resets, Company Policies, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; add / update / remove IT policies; also use the assistant for their own needs |
-| hr | Overview, Ask the Assistant, Tickets, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), add / update / remove HR policies, HR-only reports + CSV/Excel |
-| admin | Overview, Ask the Assistant, Tickets, Password Resets, People, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Add / edit / deactivate people, decide access requests, answer IT/HR questions on tickets, manage IT and HR policies, watch agents live, run evaluations, reports for every team, see costs and the audit log |
+| employee | Overview, Ask the Assistant, Tickets, My requests, Talk to HR | Ask questions, request leave / access / payslips / password help, follow their tickets, raise private HR cases |
+| it_support | Overview, Ask the Assistant, Tickets, My requests, Password Resets, Company Policies, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; add / update / remove IT policies; also use the assistant for their own needs |
+| hr | Overview, Ask the Assistant, Tickets, My requests, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), add / update / remove HR policies, HR-only reports + CSV/Excel |
+| admin | Overview, Ask the Assistant, Tickets, My requests, Password Resets, People, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Add / edit / deactivate people, decide access requests, answer IT/HR questions on tickets, manage IT and HR policies, watch agents live, run evaluations, reports for every team, see costs and the audit log |
 
 Source of truth: `frontend/src/layouts/navItems.ts` (sidebar) and `backend/app/deps.py` +
 each router's `require_roles(...)` (real enforcement).
@@ -88,11 +88,20 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
   restarts the deadline from that moment. Reports and the Overdue list use the same deadline.
   **Pages**: the Tickets list shows 25 at a time ("Showing 26–50 of 340", Previous / Next); a
   new filter starts at page 1. The Audit Log is paged the same way, so every entry is reachable.
+  **Followers (CC)**: on IT / General tickets, the requester and the team add colleagues, who can
+  read the ticket (never staff notes) and get bell updates, but can't write or change it; they
+  find it under "Following" (not in their own list). Never on HR tickets.
+- **Access requests** (asked for in the chat, decided by an admin on Approvals): everyone sees
+  their own on **My requests** (`/app/my-requests`), with the reason if rejected, and can send a
+  rejected one again with more detail or a smaller access level (once per rejection, 3 attempts;
+  it goes to the same admin and shows the earlier reason). Approvals has "Waiting for me".
 - **Talk to HR / Private Cases**: confidential channel; only HR can read cases.
 - **Notifications + email**: bell in the app; plain emails for important events (leave and
   access decisions, reset codes). Email is off when `SMTP_HOST` is empty.
 - **Accessibility**: one browser-wide setting (text size, high contrast, easy-to-read font, extra
   spacing, stop animations), Light / Dark / Match my device. Dark is black/grey/white only.
+  "Stop animations" stops CSS and framer-motion animations alike (`uiStore.ts` sets
+  `MotionGlobalConfig.skipAnimations`); animations play by default.
 - **Sessions**: one sign-in per browser (localStorage), shared by every tab. Signing in, switching
   account or signing out in one tab reloads the others, so all tabs are always the same person. To
   try two roles side by side, use a second browser or a private window.
@@ -122,11 +131,11 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
 ```bash
 cd backend
 poetry install
-poetry run migrate        # applies backend/migrations/*.sql in order (now 0001-0016)
+poetry run migrate        # applies backend/migrations/*.sql in order (now 0001-0019)
 poetry run reset-demo     # restore the small demo data set (do this before a demo)
 poetry run refresh-kb     # re-embed only help articles whose text changed
 poetry run dev            # backend on APP_PORT (default 8000)
-poetry run pytest -q      # 345 tests (see warning below); reports only, no reset:
+poetry run pytest -q      # 375 tests (see warning below); reports only, no reset:
                           #   poetry run pytest tests/test_reports.py -q --noconftest
 poetry run eval           # 70-question golden-set evaluation
 
@@ -144,16 +153,23 @@ npx tsc -b --noEmit && npm run build
   `SMTP_HOST= LLM_MOCK_MODE=true poetry run pytest --noconftest ...`. Not every file cleans up
   after itself without the reset: `test_password_reset.py` and `test_agents_graph.py` leave test
   chats behind and change demo company accounts / password hashes; `test_ticket_visibility.py`
-  leaves one failed sign-in row (`mark.manager@…`) in `login_attempts`. The other ticket, people,
-  policies, reports, attachment, deadline and paging files clean up after themselves.
+  leaves one failed sign-in row (`mark.manager@…`) in `login_attempts`; `test_auth_api.py`'s
+  simulator test adds ~120 runs with feedback and changes `bandit_state`. The other ticket, people,
+  policies, reports, attachment, deadline, paging, paused-chat, CC and resubmit files clean up after themselves.
+  `test_leave_request.py::test_asks_type_then_dates_then_reason_and_hr_can_decide` fails in any
+  week where "next Monday" overlaps Emma's demo leave (29–30 Nov 2026): a date problem in the
+  test, not the app.
 - `.env` at the repo root holds secrets and DB settings. The operator fills it in; never read it
   into chat or docs.
 - **Sign-in is throttled**: 5 wrong passwords for an account (or 20 from one computer) in 15
   minutes block sign-in for 15 minutes. `poetry run reset-demo` clears all locks. On the company
   server set `APP_ENV=production` + a strong `JWT_SECRET`, and read "Running on the company
   server" in `docs/05_RUNBOOK.md` (proxy setting, HTTPS, hide the demo sign-in buttons).
-- Paused runs (waiting for an approval) live in LangGraph's in-memory `MemorySaver`; a backend
-  restart loses them.
+- **Paused chats are saved in PostgreSQL** (since 2026-11-27, migration 0017, package
+  `langgraph-checkpoint-postgres` 2.0.25): a chat waiting for an approval, a yes / no, a reset
+  code or a leave detail survives a backend restart. The live stream to an open chat window is
+  still in memory, so a restart cuts that window; the run itself carries on (an approval result
+  still reaches the employee by bell / email). The temporary password is never saved with it.
 - `GET /api/agents/live` polls the database every second (no pub/sub). Fine locally.
 - The evaluation runner doesn't resume runs that pause for an approval.
 
