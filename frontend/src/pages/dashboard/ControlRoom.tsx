@@ -18,7 +18,7 @@ import DashboardHeader from "../../components/dashboard/DashboardHeader";
 import { AGENTS, isAgentKey, type AgentKey } from "../../design/agents";
 
 /** A run's stored route ("IT" / "HR" / "OTHER") → the agent that answered it. "OTHER" questions
- * are answered by Sage, the router, directly. */
+ * are answered by the Front Desk Agent, the router, directly. */
 const ROUTE_AGENT: Record<string, AgentKey> = { IT: "it_support", HR: "hr_policy", OTHER: "supervisor" };
 function routeAgent(route: string | null): AgentKey | null {
   return route ? ROUTE_AGENT[route] ?? null : null;
@@ -159,7 +159,7 @@ export default function ControlRoom() {
                     <Badge label={r.status} tone={statusTone(r.status)} />
                   </div>
                   <div style={{ color: "var(--text-muted)", fontSize: "0.8125rem" }}>
-                    {routeAgent(r.route) ? `Handled by ${AGENTS[routeAgent(r.route)!].name} (${AGENTS[routeAgent(r.route)!].role})` : "Routing…"} · {new Date(r.created_at).toLocaleTimeString()}
+                    {routeAgent(r.route) ? `Handled by the ${AGENTS[routeAgent(r.route)!].name}` : "Routing…"} · {new Date(r.created_at).toLocaleTimeString()}
                   </div>
                 </div>
               ))}

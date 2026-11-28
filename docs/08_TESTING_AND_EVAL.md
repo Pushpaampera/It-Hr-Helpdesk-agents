@@ -16,7 +16,7 @@ been re-run since.
 | `test_login_security.py` | 12 | Sign-in throttling per account / per computer, same answer for unknown emails, security headers, production mode |
 | `test_paging.py` | 15 | Page-by-page Tickets and Audit Log: pages together = the full list for every role and filter, newest first, no repeats; past-the-end and page 0; admin only for the audit log |
 | `test_paused_chats.py` | 5 | Paused chats in PostgreSQL: an access request started in one process is finished by another after approval (a real restart); finished and abandoned chats leave nothing saved; a decision with nothing saved closes the run quietly |
-| `test_password_reset.py` | 58 | Company account password help: codes, temporary passwords, blocking, IT resets |
+| `test_password_help.py` | 51 | Password help: the chat raises an IT ticket (asks which password, no duplicates, HelpDesk → sign-in page); Forgot password? codes (work email only, once, replaced, 5 wrong tries, expiry, limits, never says whether an account exists); "can't open my email" → IT ticket → temporary HelpDesk password. Throwaway people only |
 | `test_payslip.py` | 18 | Own payslip in chat, other people's blocked |
 | `test_policies.py` | 17 | Company Policies: HR / IT support manage only their own, upload checks, versions, remove = hide, notifications |
 | `test_reports.py` | 64 | Reports: HR/admin-only access, HR forced to HR data, period/team validation, figures add up (summary = sum of months = breakdown), CSV/Excel downloads, formula-injection protection. Read-only |
@@ -76,7 +76,7 @@ Pass rate has been stable at 57/70 across every run in this project's history �
 questions fail for the same structural reasons each time (see below), not flaky classification.
 
 ## Known failing cases (as of the Phase 12 verification run)
-All 13 failures are genuine route-classification or retrieval-precision misses from Sage/the
+All 13 failures are genuine route-classification or retrieval-precision misses from the Front Desk Agent/the
 retrieval pipeline under `LLM_MOCK_MODE`'s deterministic heuristic classifier, not application
 bugs — this is the real accuracy ceiling of the mock-mode routing logic, left as-is since
 `LLM_MOCK_MODE=true` must work with zero API keys (`CLAUDE.md`'s hard constraint) and a keyword-

@@ -1,5 +1,138 @@
 # 06 — Decision Log
 
+### 2026-11-27 — Plain job names for the AI agents
+**Decision** (operator): the agents are named for what they do (Privacy Agent, Front Desk Agent,
+IT Support Agent, HR Support Agent, Task Action Agent, Ticket Agent, Feedback Agent), not
+personal names, so nobody has to learn who "Iris" is. "IT / HR Support **Agent**" keeps them
+apart from the human IT support and HR teams. Only display text changed; internal keys didn't.
+
+### 2026-11-27 — Password help: a ticket for other systems, a code for the HelpDesk
+**Decision** (operator):
+- **Other passwords → IT ticket**: Outlook, Teams, Windows, Git and portal passwords live in
+  those systems, so the HelpDesk doesn't pretend to reset them. The assistant raises an IT ticket,
+  and IT resets it in that system's tools after checking who it is.
+- **HelpDesk password → "Forgot password?" with a code to the work email**: someone who forgot it
+  can't sign in to ask the assistant, so it lives on the sign-in page.
+- **No personal emails anywhere.** If the work inbox can't be opened, the same page asks IT
+  support (a ticket); IT confirms the person and issues a temporary HelpDesk password from that
+  ticket.
+- **Removed rather than kept "just in case"**: the Password Resets page, the mock company accounts
+  and the chat's code-verified reset.
+- **Safety**:
+  - Replies never reveal whether an account exists, and the work runs in the background.
+  - Codes are hashed, short-lived and single-use.
+  - Limits per email and per computer, and wrong codes count towards the normal sign-in lockout.
+  - A ticket raised from the sign-in page is marked "may not really be them".
+
+### 2026-11-27 — Talk like a person, answer only from the company
+**Decision** (operator: greet and behave like a good assistant; just never answer from outside the
+company): conversation replies are fixed, friendly templates chosen by plain patterns, not
+written by a model. That way they're the same in mock and real-AI mode, can't slip in outside
+facts, and can't drift. Feelings and thanks never override an IT / HR topic in the same message.
+Softer crisis wording was added to the private-HR safety check (only wording about life, never
+"giving up on this printer").
+
+### 2026-11-27 — Understanding messy wording: rules plus meaning, no AI guess
+**Decision** (operator: understand misspelt / oddly worded questions for everyone; only decline
+what's outside the company):
+- **Spelling fixes only non-words, only towards company words**: the search model's word list
+  (shipped with the app, so no system file is needed) says what is real English; the live
+  guides say what the company's words are. That stops "tired" → "tried", while new policy terms
+  are learnt automatically.
+- **Prediction by meaning, with measured cut-offs**: a message the router can't place is
+  compared with the guides; strong matches are answered, middling ones get "Did you mean…?",
+  and only clearly unrelated ones get the out-of-scope reply. It behaves the same in mock mode,
+  costs no AI call, and can't invent answers (answers still come from the guides).
+- **Person's own words are kept**: chat history shows what they typed; only the agents read the
+  corrected text.
+- **No general-knowledge answers, in any mode** (operator, same day): what matches nothing in the
+  company's help is declined politely, without calling a model. The assistant stays a company
+  helpdesk, and it can't give an answer the company never approved.
+
+### 2026-11-27 — Staff work help lives inside Ask the Assistant, decided automatically
+**Decision** (operator: no separate page; chose "automatic" over a switch): staff messages are
+checked on the server (`wants_work_help`) before the normal assistant is used. Rules are plain
+and tested rather than AI-guessed: ticket number, attached ticket, someone else's problem, or a
+follow-up that isn't about themselves. Own questions take the unchanged employee path, so
+nothing about the employee assistant changes. Answers come from the existing specialists (Iris /
+Hana) instead of a new agent, so the agent list everyone sees stays the same.
+
+### 2026-11-27 — Staff Assistant: separate from the employee assistant, quote-checked, data only
+**Decision** (`agents/staff_assistant.py`; the operator: don't change the employee assistant, no
+outside information, build very carefully):
+- **Separate code path**: a plain request/answer endpoint, not the employee agent graph. It reuses
+  only the read-only search and the model wrapper, not `answer_from_knowledge`, so the employee
+  assistant's prompts, routing and bandit learning stay exactly as they are.
+- **Grounding is enforced, not just asked for**: the model returns steps with exact quotes; the
+  server verifies each quote word for word in its source, checks the instruction's words come
+  from that source and that it adds no numbers, and drops anything else. The situation and the
+  closing line are written by the server. Prompts alone weren't enough: in testing, the real
+  model added "ping the gateway IP" and "network operations team" despite the rules.
+- **The model isn't called when nothing relevant exists**, so outside knowledge can't fill the gap.
+- **Relevance cut-offs come from measurements on the real data**: guides by meaning ≥ 0.35
+  (relevant 0.36–0.82, unrelated ≤ 0.33); past tickets ≥ 0.45 (same problem 0.64–0.90,
+  different 0.09–0.43). Word overlap alone wrongly matched "monitor stays black" with a Wi-Fi fix.
+- **Reader = the specialist**: guides say "contact IT"; the prompt says the reader is IT/HR, so
+  it never sends them to escalate to themselves.
+- **Records only what the role already sees**, and only lines about the problem's topic. No
+  secrets, no private HR cases.
+- **Nothing stored**: follow-ups send the last 3 turns from the browser; the audit log records use,
+  not words. No `agent_runs` row, so its cost isn't on the Costs page (noted as a gap).
+- **Next step, if wanted**: staff-only guides (deeper runbooks) in their own table, so the employee
+  search never sees them.
+
+### 2026-11-27 — Audit Log: sentences built on read, who / what saved on write, live by polling
+**Decision** (migration `0021`, `app/audit_text.py`, `routers/admin.py`; the operator chose to record
+ticket actions, sign-ins and failed sign-ins, and auto-refresh):
+- **Who and what are saved with the entry** (name, role, area, target label), as they were then,
+  filled in by a database trigger, so every writer (app, agents, seed, future code) gets it with
+  no extra work, and a rename or removal never rewrites history. `actor_id` became `SET NULL` so
+  removing a person keeps their entries.
+- **The sentence is built when read**, from action + saved facts, so wording can improve and old
+  entries benefit. Unknown actions still show readably.
+- **Ticket actions go through `_event`**, the one place every ticket change is written, in the
+  same transaction: the audit log and the ticket history can't disagree, and new ticket actions
+  are covered automatically.
+- **Never what people wrote**: replies, notes, resolutions, questions, and a blocked chat message
+  stay out. The audit log is for accountability, not a second copy of conversations. System-written
+  lines are kept because they carry no personal words. Private HR cases stay out entirely.
+- **Failed sign-ins are recorded, but not while blocked**: the throttle (5 per account / 20 per
+  computer in 15 minutes) caps how many rows an attack can add, and the block itself is one entry.
+- **Sign-outs only when clicked**: an expired session isn't an action anyone took.
+- **Light on load**: 25 per page, last 7 days by default, an index on `(category, ts)`, and live
+  by asking "anything newer?" every 15 s (one indexed count) only on page 1 while the tab is
+  visible, instead of reloading the page or opening a stream per viewer.
+- **Kept permanently** (no automatic clean-up): an audit log is a record; the default 7-day view
+  keeps the page quick. (`reset-demo` still empties it with the other demo activity.)
+
+### 2026-11-27 — Recent chats: keep 10, delete messages not runs, save both sides
+**Decision** (`routers/conversations.py`, `routers/chat.py`, migration `0020`; the operator chose
+10 chats, saving both sides, and keeping the list only where "Recent activity" already was):
+- **Keep the 10 most recent per person, by last activity**: the operator didn't want every chat
+  kept forever. Trimming happens when a chat starts (no background job). A chat used again today
+  counts as recent, even if it started long ago.
+- **Delete the chat, keep the runs** (`agent_runs.conversation_id` → `ON DELETE SET NULL`):
+  the runs are the record behind Costs, Reports, Analytics, tickets, approvals and feedback, so
+  history numbers never change when a chat goes. CASCADE would have wiped them, or failed for a
+  run with a ticket.
+- **Never remove a chat that's still waiting on something** (a running run, an approval, a
+  yes/no, a reset code, a leave step): removing it would break the reply the person is about to
+  give.
+- **Save the assistant's side too**, so a reopened chat makes sense. Secrets stay out: a temporary
+  password is replaced by the trace text, through `history_answer` on the final event (set only
+  when `RunContext.private_answer` is used, stripped before sending). Codes and private HR
+  matters were already replaced with placeholders.
+- **Title = first question, no AI call**: costs nothing, works in mock mode, and what the person
+  typed is what they recognise. (An AI-written summary was offered first; the operator asked for
+  clean and simple.)
+- **Own chats only, checked on the server**: the chat endpoint didn't check who owned a
+  `conversation_id` before, so anyone could add to another person's chat. HR and admins can still
+  read chats through `GET /api/conversations/{id}` as before, but the Assistant page only
+  continues the person's own.
+- **List only on the employee Overview**: the operator asked to keep it where "Recent activity"
+  already is. Other roles' Overviews stay about their work. Every role's chats are still
+  named, saved and trimmed the same way.
+
 ### 2026-11-27 — Resubmitting a rejected access request: a new linked request, 3 tries
 **Decision** (`routers/approvals.py`, migration `0019`; operator chose step 1 of Claude's plan):
 - **A new approval, not reopening the old one**: both attempts and both decisions stay in the
@@ -118,6 +251,7 @@ Claude's suggestions):
   the team. Moving to admin keeps tickets (admins can work any), but HR cases are HR-only.
 - **No self-lockout**: no changing your own role, no deactivating yourself, and at least one
   active admin always remains.
+- *(Replaced 2026-11-27: the Password Resets page and this button were removed; see "Password help" above.)*
 - **Password resets aren't duplicated**: "Reset password" opens the existing Password Resets page
   on that person.
 - **New people get the standard leave balances** from the HR policy articles (24 / 12 / 7 / 112),

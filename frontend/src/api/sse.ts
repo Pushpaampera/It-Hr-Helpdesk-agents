@@ -7,6 +7,7 @@
  * Every event payload already carries its own `type` field (see api/types.ts), so this only
  * needs the `data:` line, not the `event:` line.
  */
+import { ApiError } from "./client";
 import { useAuthStore } from "../store/authStore";
 
 export async function streamSSE<T extends { type: string }>(
@@ -29,7 +30,7 @@ export async function streamSSE<T extends { type: string }>(
     } catch {
       // Response had no JSON body — fall back to statusText.
     }
-    throw new Error(detail);
+    throw new ApiError(res.status, detail);
   }
 
   const reader = res.body.getReader();

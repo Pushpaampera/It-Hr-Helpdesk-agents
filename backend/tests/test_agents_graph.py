@@ -102,27 +102,35 @@ async def test_b_sick_days_routes_hr_with_own_balance():
 
 
 @pytest.mark.asyncio
-async def test_c_reset_password_asks_first_and_changes_nothing_yet():
-    """A password reset goes straight to Atlas, who asks which account and then explains the steps
-    and waits for a yes. Nothing is reset on the first turn (full flow: tests/test_password_reset.py)."""
-    from app.agents import password_reset as pw_reset
+async def test_c_forgotten_password_asks_which_one_and_raises_nothing_yet():
+    """A forgotten password goes straight to the Task Action Agent. It doesn't say which password, so the Task Action Agent asks
+    first; nothing is raised on this turn (full flow: tests/test_password_help.py)."""
+    from app.agents import password_help as pw_help
+    from app.agents.graph import discard_paused_run
 
     emma = _get_user("emma.employee@acme.test")
     run_id, events = await _run_chat(emma, "Please reset my password")
-
-    assert not [e for e in events if e.get("agent") == "it_support"], "requests skip the knowledge agent"
-    # It doesn't say which account, so Atlas first asks (Email / Windows-VPN / Payroll / HR portal).
-    gates = [e for e in events if e["type"] == "confirmation_required"]
-    assert gates and gates[0]["gate"] == pw_reset.SYSTEM_GATE and gates[0]["agent"] == "action"
-    assert "Which password did you forget?" in gates[0]["prompt"] and len(gates[0]["options"]) == 4
-    assert not [e for e in events if e["type"] == "final"]
-    assert get_run(run_id)["status"] == "awaiting_user_confirmation"
-    pw_reset.cancel_open_for_run(run_id)
+    try:
+        assert not [e for e in events if e.get("agent") == "it_support"], "requests skip the knowledge agent"
+        gates = [e for e in events if e["type"] == "confirmation_required"]
+        assert gates and gates[0]["gate"] == pw_help.ACCOUNT_GATE and gates[0]["agent"] == "action"
+        assert "Which password did you forget?" in gates[0]["prompt"]
+        assert "Microsoft 365 (Outlook, Teams)" in gates[0]["options"] and "Cancel" in gates[0]["options"]
+        assert not [e for e in events if e["type"] == "final"]
+        assert get_run(run_id)["status"] == "awaiting_user_confirmation"
+        assert pw_help.asking_which_account(run_id)
+    finally:
+        # Emma is a demo person: leave nothing of this run behind.
+        await discard_paused_run(run_id)
+        with get_engine().begin() as conn:
+            conn.execute(text("DELETE FROM agent_events WHERE run_id = :r"), {"r": run_id})
+            conn.execute(text("DELETE FROM bandit_decisions WHERE run_id = :r"), {"r": run_id})
+            conn.execute(text("DELETE FROM agent_runs WHERE id = :r"), {"r": run_id})
 
 
 @pytest.mark.asyncio
 async def test_c2_leave_request_goes_to_atlas_not_the_policy_guides():
-    """"i want a leave" is a request: Atlas asks what kind of leave (the full step-by-step flow is
+    """"i want a leave" is a request: The Task Action Agent asks what kind of leave (the full step-by-step flow is
     in tests/test_leave_request.py). No policy text, no "did this solve your problem?"."""
     from app.agents import leave_request as leave
 

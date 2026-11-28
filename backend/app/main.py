@@ -19,13 +19,14 @@ from app.routers import (
     costs,
     eval as eval_router,
     feedback,
+    forgot_password,
     hr_cases,
     hr_insights,
-    it_accounts,
     kb,
     notifications,
     policies,
     reports,
+    staff_assistant,
     tickets,
     users,
 )
@@ -112,9 +113,10 @@ app.include_router(costs.router)
 app.include_router(hr_insights.router)
 app.include_router(hr_cases.router)
 app.include_router(notifications.router)
-app.include_router(it_accounts.router)
+app.include_router(forgot_password.router)
 app.include_router(reports.router)
 app.include_router(users.router)
+app.include_router(staff_assistant.router)
 
 
 @app.get("/metrics")

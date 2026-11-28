@@ -1,6 +1,6 @@
 """Seeing your own payslip in the assistant (app/agents/payslip.py): "I want my payslip" goes
-straight to Atlas, who shows that month's gross pay, deductions and net pay in the chat. Problems
-with a payslip stay questions for Hana, and someone else's payslip is still blocked by Gus."""
+straight to the Task Action Agent, who shows that month's gross pay, deductions and net pay in the chat. Problems
+with a payslip stay questions for the HR Support Agent, and someone else's payslip is still blocked by the Privacy Agent."""
 import asyncio
 from datetime import date
 
@@ -87,7 +87,7 @@ async def test_atlas_shows_my_own_latest_payslip():
     assert payslip.month_name(latest["month"]) in final["answer"]
     assert f"{float(latest['net']):,.2f}" in final["answer"]
     assert not any(e["type"] == "confirmation_required" for e in events)  # no "did this solve it?"
-    assert any(e.get("agent") == "action" for e in events)  # Atlas handled it
+    assert any(e.get("agent") == "action" for e in events)  # the Task Action Agent handled it
 
 
 @db

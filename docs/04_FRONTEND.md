@@ -11,16 +11,16 @@ Every role lands on `/app/overview` after signing in. A page a role can't use re
 Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | Path | Page | Who | Notes |
 |------|------|-----|-------|
-| `/` | `Landing` | public | Navy hero with the 3D orbit (`HeroOrbit`), At a glance, About, How it works, What you can do, Meet the AI agents, "Ready to try it?" call to action. |
-| `/login` | `Login` | public | Email/password + demo-account picker. One session per browser (localStorage), shared by every tab; a sign-in / sign-out in one tab reloads the others. |
+| `/` | `Landing` | public | Navy hero with the 3D orbit (`HeroOrbit`), At a glance, About, How it works, What you can do, Meet the AI agents (the "Ready to try it?" card was removed 2026-11-27; Sign in is in the header). |
+| `/login` | `Login` | public | Email/password + demo-account picker; **Forgot password?** link (carries the typed email to `/forgot-password`). One session per browser (localStorage), shared by every tab; a sign-in / sign-out in one tab reloads the others. |
 | `/change-password` | `ChangePassword` | signed in | Choose a new password; forced after signing in with a temporary password. |
-| `/app/overview` | `Overview` | all | Different per role (`pages/dashboard/Overview.tsx` + `components/dashboard/RoleOverviews.tsx`): employee self-service home; IT support queue (`ItSupportOverview`); HR tiles + who's away (`HrOverview`); admin help requests + system health (`AdminHelpRequests`, `AdminHealth`). |
-| `/app/assistant` | `Assistant` | all | Chat with the agent team (`POST /api/chat/stream`, SSE), live agent panel, Markdown answers, voice input + read-aloud, role welcome + side panel. |
-| `/app/tickets` | `Tickets` | all | Role-scoped lists; take, reply, ask an admin, internal notes, resolve; temporary passwords on password tickets; files on messages (Attach files in the message box, picture previews, Download, Remove with a confirm dialog); Extend deadline (staff) and the exact due date; the list is 25 at a time (`Pager`, `/api/tickets/paged`); "Following" filter and People following (CC). |
-| `/app/password-resets` | `PasswordResets` | it_support, admin | Company account password resets (`/api/it/accounts`). |
+| `/forgot-password` | `ForgotPassword` | public | "Forgot password?" (2026-11-27): work email → 6-digit code → code + new password on the same page (`components/PasswordRules.tsx`, shared with `/change-password`) → back to sign in. "Ask IT support to help me sign in" when the inbox can't be opened. Replies never say whether the account exists; focus moves to each step's heading. |
+| `/app/overview` | `Overview` | all | Different per role (`pages/dashboard/Overview.tsx` + `components/dashboard/RoleOverviews.tsx`): IT support / HR / admin Overviews end with "Your recent chats" (`components/dashboard/RecentChats.tsx`: newest 6, "Ticket help" tag, opens `/app/assistant?c=<id>`; a ticket chat reopens with the ticket attached); employee self-service home (its "Recent activity" rows are links: a chat shows its name + a preview of the AI's last answer and opens `/app/assistant?c=<id>`, a ticket opens `/app/tickets?ticket=<id>`); IT support queue (`ItSupportOverview`); HR tiles + who's away (`HrOverview`); admin help requests + system health (`AdminHelpRequests`, `AdminHealth`). |
+| `/app/assistant` | `Assistant` | all | Chat with the agent team (`POST /api/chat/stream`, SSE), live agent panel, Markdown answers, voice input + read-aloud, role welcome + side panel. `?c=<id>` reopens one of your own chats (both sides; no feedback stars on past answers) and you can carry on; "New chat" button once a chat has messages; a removed chat (only the 10 most recent are kept) gets a clear message, and a 404 while sending starts a new chat next time. **Staff (IT / HR / admin)**: each message first goes to `/api/staff-assistant/ask` (`auto`); work questions (ticket number, `?ticket=<id>` from a ticket's "Ask the Assistant how to solve this ticket", someone else's problem, follow-ups) are answered there by the IT Support Agent / the HR Support Agent with sources (`WorkSources`), and a named ticket stays attached ("About ticket TCK-… ×"); everything else streams as for employees. Employees never call it. |
+| `/app/tickets` | `Tickets` | all | Role-scoped lists; take, reply, ask an admin, internal notes, resolve; "HelpDesk password" box (confirm it's them → Issue temporary password) on "can't sign in" tickets from the sign-in page; files on messages (Attach files in the message box, picture previews, Download, Remove with a confirm dialog); Extend deadline (staff) and the exact due date; the list is 25 at a time (`Pager`, `/api/tickets/paged`); "Following" filter and People following (CC). |
 | `/app/hr-support` | `TalkToHr` | employee, it_support | Private channel to HR (`/api/hr-cases`). |
 | `/app/hr-cases` | `HrCases` | hr | Private Cases (HR only, not admin). |
-| `/app/people` | `People` | admin | Add people (temporary password shown once, 7 days), edit details and role, Reset password (opens Password Resets on them via `?q=<email>`), Deactivate / Reactivate (`/api/admin/users`). |
+| `/app/people` | `People` | admin | Add people (temporary password shown once, 7 days), edit details and role (no personal email, no reset button: forgotten passwords go through Forgot password? or an IT ticket), Deactivate / Reactivate (`/api/admin/users`). |
 | `/app/approvals` | `Approvals` | admin | Access requests (`POST /api/approvals/{id}/decide`; **POST**, not PATCH). "Waiting for me" / "All admins"; a resent request shows its attempt and the earlier reason. |
 | `/app/my-requests` | `MyRequests` | all | My access requests: status, approver, reason if rejected; "Send again with more detail" (`/api/approvals/mine`, `/resubmit`). |
 | `/app/hr-insights` | `HrInsights` | hr | "HR Dashboard": leave approvals, who's away. |
@@ -30,7 +30,7 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 | `/app/reinforcement-lab` | `ReinforcementLab` | admin | The strategy learner's state (`GET /api/bandit/stats`). |
 | `/app/evaluation` | `Evaluation` | admin | Run and inspect the 70-question golden set. |
 | `/app/costs` | `Costs` | admin | Token/$ spend (`GET /api/costs`). |
-| `/app/audit-log` | `AuditLog` | admin | The `audit_log` table, 25 at a time (`Pager`, `/api/admin/audit-log/paged`). |
+| `/app/audit-log` | `AuditLog` | admin | Who did what, and when: When · Who (name + role) · What happened (server-written sentence + second line) · Area, with Details in five sections: Who (name · role · email), What (sentence, affected, Changed / Before / After table, facts), When (exact), Where (page or channel + IP), Why (reason given or cause), then the entry ID. Search, Area, Period (default last 7 days), 25 per page (`Pager`). Live: every 15 s on page 1 while visible it calls `/audit-log/new` and reloads only if something arrived; new rows marked "New" and announced. |
 
 ## Structure
 - `src/main.tsx` — React root, wraps `<App>` in `<BrowserRouter>`, imports `design/global.css`.
@@ -81,7 +81,10 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   see the Phase 6 decision log entry on why this is the pattern to copy, not the conditional-
   prop approach that briefly shipped broken.
 - `src/components/RequireAuth.tsx` (Phase 7) — route guard; redirects to `/login` (remembering
-  the attempted destination in router state) when `authStore.isAuthenticated` is false. Every
+  the attempted destination in router state) when `authStore.isAuthenticated` is false. Since
+  2026-11-27 it also sends every role (not only IT support) to the Overview from a page outside
+  their sidebar (`NAV_ITEMS[].roles`). `authStore.signOut` (the Sign out button) tells the server
+  first so the sign-out is audited; `logout` is the silent version for expired sessions. Every
   real dashboard route Phase 8+ adds should wrap in this the same way `/app` does.
 - `src/layouts/DashboardLayout.tsx` + `.module.css` (Phase 8) — the persistent `/app/*` shell:
   sidebar (nav + user card), top bar (`ReduceMotionToggle`), `<Outlet>`. Collapses to an

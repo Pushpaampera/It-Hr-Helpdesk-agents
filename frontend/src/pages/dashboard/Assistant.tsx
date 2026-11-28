@@ -8,15 +8,18 @@
  * Accessibility: a hidden live region announces "working on it" and then the finished answer
  * once (not token by token), the message box has a label, and errors are announced.
  */
-import { AlertTriangle, BookOpen, Clock, Mic, Send, ShieldAlert, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, BookOpen, Clock, Mic, Plus, Send, ShieldAlert, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 
-import { apiPost } from "../../api/client";
+import { ApiError, apiGet, apiPost } from "../../api/client";
 import { streamSSE } from "../../api/sse";
-import type { ChatEvent, ChatSource, ConfirmationGate, Conversation, HrRedirect } from "../../api/types";
+import type {
+  ChatEvent, ChatSource, ConfirmationGate, Conversation, ConversationDetail, HrRedirect, StaffAnswer, StaffSource, TicketDetail,
+} from "../../api/types";
+import staffStyles from "../../components/chat/staffAnswer.module.css";
 import AgentActivityPanel, { type AgentDeskState, type CaptionLogEntry } from "../../components/chat/AgentActivityPanel";
 import FeedbackWidget from "../../components/chat/FeedbackWidget";
 import HrRedirectCard from "../../components/chat/HrRedirectCard";
@@ -43,8 +46,8 @@ function emptyAgentStates(): Partial<Record<AgentKey, AgentDeskState>> {
 }
 
 // The backend's `final` event's `route` is the department the supervisor picked — "IT"/"HR"/
-// "OTHER" (see backend/app/agents/supervisor.py) — not an agent key. Mirrors the same IT->Iris/
-// HR->Hana convention backend/app/agents/events.py's own caption builder already uses.
+// "OTHER" (see backend/app/agents/supervisor.py) — not an agent key. Mirrors the same IT->The IT Support Agent/
+// HR->The HR Support Agent convention backend/app/agents/events.py's own caption builder already uses.
 function routeToAgentKey(route: string | null): AgentKey | null {
   if (route === "IT") return "it_support";
   if (route === "HR") return "hr_policy";
@@ -72,10 +75,37 @@ type ChatMessage = {
    * "supervisor", "it_support"]) — rendered as a routing strip above the answer so the
    * employee can see who handled it, not just the final author. */
   routeChain?: AgentKey[];
-  /** Who wrote this when it isn't the route's specialist: Atlas during a password reset, Tess
-   * when a blocked reset became a ticket. */
+  /** Who wrote this when it isn't the route's specialist: The Task Action Agent asking which password, the Ticket Agent
+   * when that became a ticket. */
   author?: AgentKey | null;
+  /** Staff only: help with their work (a ticket or an employee's problem), from
+   * /api/staff-assistant/ask. Its sources are guides and past tickets, each step labelled. */
+  work?: { sources: StaffSource[]; dropped: number };
 };
+
+/** IT support, HR and admins also get help with their work in this same chat. */
+const STAFF_ROLES = ["it_support", "hr", "admin"];
+const WORK_STARTERS = ["How do I fix this?", "What has already been tried?", "Have we solved something like this before?"];
+
+/** A saved chat's messages, as the chat shows them (no feedback stars on past answers). */
+function fromStored(detail: ConversationDetail): ChatMessage[] {
+  return detail.messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .map((m) => ({
+      id: m.id,
+      role: m.role as "user" | "assistant",
+      content: m.content,
+      ...(m.role === "assistant" && m.routed_to?.startsWith("STAFF_")
+        ? {
+            route: m.routed_to === "STAFF_HR" ? "HR" : m.routed_to === "STAFF_IT" ? "IT" : null,
+            work: { sources: (m.sources as unknown as StaffSource[]) ?? [], dropped: 0 },
+          }
+        : {
+            sources: m.role === "assistant" ? m.sources : undefined,
+            route: m.role === "assistant" && m.routed_to !== "HR_PRIVATE" ? m.routed_to : null,
+          }),
+    }));
+}
 
 type PulseState = { from: string; to: string; trigger: number };
 type ApprovalState = { approvalId: string; approverName: string; system: string };
@@ -94,6 +124,13 @@ export default function Assistant() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [searchParams, setSearchParams] = useSearchParams();
   const [input, setInput] = useState(() => searchParams.get("q") ?? "");
+  // ?c=<id>: reopen one of the person's recent chats (the Overview's "Recent activity" links here).
+  const [openChatId] = useState(() => searchParams.get("c"));
+  const [loadingChat, setLoadingChat] = useState(() => !!searchParams.get("c"));
+  const isStaff = STAFF_ROLES.includes(role);
+  // ?ticket=<id> (the ticket page's "Ask the Assistant how to solve this ticket"): staff only.
+  const [ticketParam] = useState(() => (isStaff ? searchParams.get("ticket") : null));
+  const [attachedTicket, setAttachedTicket] = useState<{ id: string; number: string; title: string } | null>(null);
   // Voice: speech is typed into the box live but only sent on Enter/Send. Sending turns the mic
   // off, and the mic and read-aloud never run at the same time, so the mic can never pick up the
   // assistant's own voice and turn it into a new question.
@@ -112,14 +149,8 @@ export default function Assistant() {
   const abortRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const awaitingCode = pendingGate?.gate === "password_reset_code";
-  // Steps with one-click answers (which account, leave type / dates / reason, the leave summary).
+  // Steps with one-click answers (which password, leave type / dates / reason, the leave summary).
   const hasOptions = (pendingGate?.options?.length ?? 0) > 0;
-
-  // When Atlas asks for the emailed code, put the cursor in the message box ready to type it.
-  useEffect(() => {
-    if (awaitingCode && !isStreaming) inputRef.current?.focus();
-  }, [awaitingCode, isStreaming]);
 
   // Announced to screen readers: "working…" while streaming, then the finished answer once.
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant" && !m.pending);
@@ -132,11 +163,71 @@ export default function Assistant() {
   }, [messages, reduceMotion]);
 
   useEffect(() => {
-    if (searchParams.get("q")) setSearchParams({}, { replace: true });
-    // Only strip the prefill param once, right after reading it into `input` above — not on
+    if (searchParams.get("q") || searchParams.get("c") || searchParams.get("ticket")) setSearchParams({}, { replace: true });
+    // Only strip the prefill / open-chat params once, right after reading them above — not on
     // every searchParams change, or this would fight the browser's own URL updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!openChatId) return;
+    let cancelled = false;
+    apiGet<ConversationDetail>(`/conversations/${encodeURIComponent(openChatId)}`)
+      .then((detail) => {
+        if (cancelled) return;
+        // Only the person's own chat is continued here (HR and admins can read others' chats
+        // elsewhere, but never add to them).
+        if (String(detail.conversation.user_id) !== user?.id) {
+          setError("That chat isn't available.");
+          return;
+        }
+        setConversationId(String(detail.conversation.id));
+        const restored = fromStored(detail);
+        setMessages(restored);
+        // A chat about a ticket (staff) continues on that ticket.
+        const lastWork = [...restored].reverse().find((m) => m.work);
+        const ticket = lastWork?.work?.sources.find((s) => s.kind === "ticket");
+        if (isStaff && ticket) setAttachedTicket({ id: ticket.id, number: ticket.title, title: "" });
+      })
+      .catch(() => {
+        if (!cancelled) setError("That chat is no longer available. Only your 10 most recent chats are kept.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChat(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!ticketParam) return;
+    apiGet<TicketDetail>(`/tickets/${encodeURIComponent(ticketParam)}`)
+      .then((d) => {
+        const title = d.ticket.summary.match(/"([^"]+)"/)?.[1] ?? d.ticket.summary;
+        setAttachedTicket({ id: d.ticket.id, number: d.ticket.number, title });
+      })
+      .catch(() => setError("That ticket couldn't be opened here."));
+  }, [ticketParam]);
+
+  function startNewChat() {
+    setAttachedTicket(null);
+    abortRef.current?.abort();
+    voice.stop();
+    readAloud.cancel();
+    setConversationId(null);
+    setMessages([]);
+    setInput("");
+    setError(null);
+    setCaptions([]);
+    setPulse(null);
+    setApproval(null);
+    setActiveAgent(null);
+    setPendingGate(null);
+    setAgentStates(emptyAgentStates());
+    inputRef.current?.focus();
+  }
 
   useEffect(() => {
     return () => {
@@ -151,9 +242,52 @@ export default function Assistant() {
     return conv.id;
   }
 
+  /** Staff only. Asks the server whether this message is about their work (a ticket, an
+   * employee's problem) and, if so, shows its answer. False means "their own question": the
+   * normal assistant answers it, exactly as for every employee. */
+  async function answerAsWorkHelp(query: string, convId: string, assistantMsgId: string): Promise<boolean> {
+    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant" && !m.pending);
+    const workTurns: { q: string; a: string }[] = [];
+    for (let i = 1; i < messages.length; i++) {
+      if (messages[i].work && messages[i - 1].role === "user") {
+        workTurns.push({ q: messages[i - 1].content.slice(0, 1000), a: messages[i].content.slice(0, 3900) });
+      }
+    }
+    let res: StaffAnswer & { route: "own" | "work"; ticket?: { id: string; number: string } | null };
+    try {
+      res = await apiPost("/staff-assistant/ask", {
+        question: query, auto: true, ticket_id: attachedTicket?.id ?? null, conversation_id: convId,
+        follow_up: !!lastAssistant?.work, history: workTurns.slice(-3),
+      });
+    } catch (err) {
+      // Working on a ticket: say what went wrong. Otherwise the normal assistant still answers.
+      if (attachedTicket || (err instanceof ApiError && err.status === 404)) throw err;
+      return false;
+    }
+    if (res.route !== "work") return false;
+    // A ticket named in the message stays attached, so follow-up questions keep its context.
+    if (res.ticket && !attachedTicket) {
+      const t = res.ticket;
+      setAttachedTicket({ id: t.id, number: t.number, title: "" });
+    }
+    const author: AgentKey | null = res.dept === "HR" ? "hr_policy" : res.dept === "IT" ? "it_support" : null;
+    setMessages((m) =>
+      m.map((msg) =>
+        msg.id === assistantMsgId
+          ? { ...msg, content: res.answer, pending: false, author, work: { sources: res.sources, dropped: res.dropped ?? 0 } }
+          : msg,
+      ),
+    );
+    readAloud.speak(res.answer);
+    return true;
+  }
+
   async function handleSend(override?: string) {
     const query = (override ?? input).trim();
     if (!query || isStreaming) return;
+    // The person is answering one of the assistant's own steps (a code, yes/no, leave details):
+    // that always belongs to the normal assistant.
+    const answeringAStep = pendingGate !== null;
     setInput("");
     voice.stop(); // the message is on its way; the person clicks the mic again for the next one
     readAloud.cancel(); // a new question interrupts any answer being read out
@@ -186,6 +320,10 @@ export default function Assistant() {
 
     try {
       const convId = await ensureConversation();
+
+      if (isStaff && !answeringAStep && (await answerAsWorkHelp(query, convId, assistantMsgId))) {
+        return; // the work help answered; their own questions continue below, as for everyone
+      }
 
       await streamSSE<ChatEvent>(
         "/chat/stream",
@@ -287,13 +425,15 @@ export default function Assistant() {
         controller.signal,
       );
     } catch (err) {
+      // The chat was removed (only the 10 most recent are kept): the next message starts a new one.
+      if (err instanceof ApiError && err.status === 404) setConversationId(null);
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         setError(err instanceof Error ? err.message : "Something went wrong talking to the assistant.");
       }
       setMessages((m) => m.map((msg) => (msg.id === assistantMsgId ? { ...msg, pending: false } : msg)));
     } finally {
       setIsStreaming(false);
-      // The backend's last event is Finn "started" (waiting for feedback), which would otherwise
+      // The backend's last event is the Feedback Agent "started" (waiting for feedback), which would otherwise
       // leave the status line stuck on "Working on it" after the turn has actually finished.
       setActiveAgent(null);
       setRefreshKey((k) => k + 1);
@@ -335,7 +475,14 @@ export default function Assistant() {
     <div className="assistant-layout">
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <h1 style={{ fontSize: "1.375rem", marginBottom: "var(--space-1)" }}>Ask the Assistant</h1>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-3)", marginBottom: "var(--space-1)" }}>
+          <h1 style={{ fontSize: "1.375rem" }}>Ask the Assistant</h1>
+          {messages.length > 0 && (
+            <Button variant="ghost" onClick={startNewChat} disabled={isStreaming}>
+              <Plus size={14} aria-hidden="true" /> New chat
+            </Button>
+          )}
+        </div>
         <p style={{ marginBottom: "var(--space-4)" }}>{roleConfig.subtitle}</p>
         <InfoBanner id={`assistant-${role}`}>{roleConfig.banner}</InfoBanner>
 
@@ -346,7 +493,21 @@ export default function Assistant() {
             tabIndex={0}
             style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "var(--space-4)", paddingRight: "var(--space-2)" }}
           >
-            {messages.length === 0 && (
+            {loadingChat && <p style={{ fontSize: "0.8125rem" }}>Opening your chat...</p>}
+            {attachedTicket && messages.length === 0 && (
+              <div style={{ display: "grid", gap: "var(--space-3)", fontSize: "0.875rem" }}>
+                <p style={{ margin: 0 }}>
+                  Let's work on <strong>{attachedTicket.number}</strong>: “{attachedTicket.title}”. I'll use the ticket, what
+                  the assistant already tried, the person's records, the company guides and tickets your team already solved.
+                </p>
+                <div role="group" aria-label="Suggested questions" style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
+                  {WORK_STARTERS.map((q) => (
+                    <Button key={q} variant="ghost" disabled={isStreaming} onClick={() => handleSend(q)}>{q}</Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {messages.length === 0 && !loadingChat && !attachedTicket && (
               <RoleWelcome config={roleConfig} firstName={firstName} disabled={isStreaming} onAsk={(q) => handleSend(q)} />
             )}
             {messages.map((msg) => (
@@ -369,17 +530,6 @@ export default function Assistant() {
             </div>
           )}
 
-          {pendingGate && !isStreaming && awaitingCode && (
-            <div role="group" aria-label="Password reset" style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)", marginTop: "var(--space-3)" }}>
-              <Button variant="ghost" onClick={() => handleSend("Resend code")}>
-                Resend code
-              </Button>
-              <Button variant="ghost" onClick={() => handleSend("Cancel")}>
-                Cancel reset
-              </Button>
-            </div>
-          )}
-
           {pendingGate && !isStreaming && hasOptions && (
             <div role="group" aria-label="Quick answers" style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)", marginTop: "var(--space-3)" }}>
               {pendingGate.options!.map((option, i) => (
@@ -399,10 +549,10 @@ export default function Assistant() {
             </div>
           )}
 
-          {pendingGate && !isStreaming && !awaitingCode && !hasOptions && (
+          {pendingGate && !isStreaming && !hasOptions && (
             <div style={{ display: "flex", gap: "var(--space-2)", marginTop: "var(--space-3)" }}>
               <Button variant="primary" onClick={() => handleSend("Yes")}>
-                {pendingGate.gate === "password_reset_consent" ? "Yes, start the reset" : "Yes"}
+                Yes
               </Button>
               <Button variant="ghost" onClick={() => handleSend("No")}>
                 No
@@ -445,6 +595,24 @@ export default function Assistant() {
             </div>
           )}
 
+          {attachedTicket && (
+            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", marginTop: "var(--space-3)", fontSize: "0.8125rem", color: "var(--text-secondary)" }}>
+              <span>
+                About ticket{" "}
+                <Link to={`/app/tickets?ticket=${attachedTicket.id}`} style={{ color: "var(--accent-primary)", fontWeight: 600 }}>
+                  {attachedTicket.number}
+                </Link>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAttachedTicket(null)}
+                aria-label={`Stop asking about ticket ${attachedTicket.number}`}
+                style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: "1rem", lineHeight: 1, padding: "0 4px" }}
+              >
+                ×
+              </button>
+            </div>
+          )}
           <div style={{ display: "flex", gap: "var(--space-2)", marginTop: "var(--space-3)", alignItems: "flex-end" }}>
             <button
               type="button"
@@ -470,8 +638,8 @@ export default function Assistant() {
             )}
             <textarea
               ref={inputRef}
-              aria-label={awaitingCode ? "The 6-digit code from your email" : "Your message to the assistant"}
-              autoComplete={awaitingCode ? "one-time-code" : "off"}
+              aria-label="Your message to the assistant"
+              autoComplete="off"
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
@@ -483,9 +651,7 @@ export default function Assistant() {
                   ? "Waiting for a response..."
                   : voice.listening
                     ? "Listening… start speaking"
-                    : awaitingCode
-                      ? "Type the 6-digit code from your email..."
-                      : "Type or speak a message..."
+                    : "Type or speak a message..."
               }
               disabled={isStreaming}
               rows={voice.listening || input.length > 80 ? 3 : 1}
@@ -519,7 +685,7 @@ export default function Assistant() {
 
 function MessageBubble({ message, showRoutingChain }: { message: ChatMessage; showRoutingChain: boolean }) {
   const isUser = message.role === "user";
-  // Who is speaking: the named author (Atlas / Tess) if there is one, else the route's specialist.
+  // Who is speaking: the named author (The Task Action Agent / the Ticket Agent) if there is one, else the route's specialist.
   const routeKey = !isUser ? (message.author ?? routeToAgentKey(message.route ?? null)) : null;
   const identity = routeKey ? AGENTS[routeKey] : null;
   const chain = !isUser ? (message.routeChain ?? []).filter((k) => k !== routeKey || (message.routeChain?.length ?? 0) === 1) : [];
@@ -545,7 +711,7 @@ function MessageBubble({ message, showRoutingChain }: { message: ChatMessage; sh
               <span key={key} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <AgentAvatar agent={key} size={20} />
                 <span style={{ fontWeight: 600, color: `var(--agent-${key})` }}>
-                  {AGENTS[key].name} ({AGENTS[key].role})
+                  {AGENTS[key].name}
                 </span>
                 {i < chain.length - 1 && <span>→</span>}
               </span>
@@ -556,7 +722,7 @@ function MessageBubble({ message, showRoutingChain }: { message: ChatMessage; sh
           <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", marginBottom: "var(--space-2)" }}>
             <AgentAvatar agent={routeKey as AgentKey} size={30} />
             <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: `var(--agent-${identity.key})` }}>
-              {identity.name}, {identity.role}
+              {identity.name}
               <span style={{ fontWeight: 500, color: "var(--text-muted)" }}> · AI agent</span>
             </span>
           </div>
@@ -564,10 +730,12 @@ function MessageBubble({ message, showRoutingChain }: { message: ChatMessage; sh
         {isUser || message.pending ? (
           message.content || (message.pending ? "..." : "")
         ) : (
-          <div className="markdown-answer">
+          <div className={message.work ? `markdown-answer ${staffStyles.answer}` : "markdown-answer"}>
             <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
           </div>
         )}
+
+        {!isUser && message.work && <WorkSources work={message.work} />}
 
         {!isUser && message.ticketNumber && (
           <div style={{ marginTop: "var(--space-3)" }}>
@@ -602,6 +770,32 @@ function MessageBubble({ message, showRoutingChain }: { message: ChatMessage; sh
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+
+/** Under a work-help answer (staff): where it came from, with links, and any AI suggestion that
+ * was left out because the server couldn't find it in the company's guides or tickets. */
+function WorkSources({ work }: { work: NonNullable<ChatMessage["work"]> }) {
+  return (
+    <div style={{ marginTop: "var(--space-3)", display: "grid", gap: "var(--space-2)", fontSize: "0.8125rem" }}>
+      {work.sources.length > 0 && (
+        <ul aria-label="Sources" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 4 }}>
+          {work.sources.map((s) => (
+            <li key={s.label} style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-muted)" }}>
+              <BookOpen size={12} aria-hidden="true" /> [{s.label}]{" "}
+              <Link to={s.kind === "guide" ? `/app/kb?article=${s.id}` : `/app/tickets?ticket=${s.id}`} style={{ color: "var(--accent-primary)" }}>
+                {s.kind === "guide" ? `Guide: ${s.title}` : s.kind === "ticket" ? `Ticket ${s.title}` : `Solved ticket ${s.title}`}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      <span style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>
+        Help for your work, only from the company's guides, past tickets and records, never the internet.
+        {work.dropped > 0 && ` ${work.dropped} AI suggestion${work.dropped === 1 ? " was" : "s were"} left out because ${work.dropped === 1 ? "it wasn't" : "they weren't"} backed by them.`}
+      </span>
     </div>
   );
 }

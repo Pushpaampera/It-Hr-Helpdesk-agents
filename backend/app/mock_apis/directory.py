@@ -8,7 +8,7 @@ def get_user(user_id: str) -> dict | None:
     engine = get_engine()
     with engine.connect() as conn:
         row = conn.execute(
-            text("SELECT id, name, email, personal_email, role, department, title, manager_id FROM users WHERE id = :id"),
+            text("SELECT id, name, email, role, department, title, manager_id FROM users WHERE id = :id"),
             {"id": user_id},
         ).mappings().first()
     return dict(row) if row else None

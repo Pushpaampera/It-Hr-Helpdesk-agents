@@ -1,4 +1,4 @@
-"""Hana, the HR Policy Expert. Gemini Flash-Lite, retrieves from kb_chunks where dept=HR.
+"""The HR Support Agent. Gemini Flash-Lite, retrieves from kb_chunks where dept=HR.
 Also reads the requester's own leave_balances via the HR mock API when asked about a balance."""
 import re
 
@@ -8,7 +8,7 @@ from app.mock_apis.hr_system import get_leave_balances
 
 settings = get_settings()
 
-SYSTEM_PROMPT = """You are Hana, a friendly and precise HR policy expert at a company helpdesk.
+SYSTEM_PROMPT = """You are the HR Support Agent, a friendly and precise HR policy expert at a company helpdesk.
 You answer employee questions about leave, payroll, payslips, tax, benefits, insurance, travel,
 work from home, onboarding, and performance reviews — using only the knowledge base excerpts
 provided to you. Keep answers concise (under 150 words), warm but professional. Never invent

@@ -1,8 +1,8 @@
 """Phase 4: JWT login/logout/me. Role checks are enforced server-side (app/deps.py), never
 only in the UI.
 
-Temporary passwords (issued by the assistant's verified reset or by IT support, see
-app/mock_apis/it_system.py) work for 15 minutes and only to choose a new password: signing in with
+Temporary passwords (issued by IT support from a ticket, see app/mock_apis/it_system.py, or
+for a new person) work for a limited time and only to choose a new password: signing in with
 one returns `must_change_password: true` and a token that is good for nothing but
 POST /api/auth/change-password (enforced in app/deps.py).
 
@@ -72,22 +72,27 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     password_ok = verify_password(req.password, user["password_hash"] if user else _DUMMY_HASH)
     if user is None or not password_ok:
         record_failure(db, throttle_key, ip)
+        _sign_in_failed(user, throttle_key, ip, "unknown_account" if user is None else "wrong_password")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     clear_failures(db, throttle_key)
     if not user["is_active"]:
+        _sign_in_failed(user, throttle_key, ip, "deactivated")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "This account is deactivated")
 
     must_change = bool(user["must_change_password"])
     expires = user["temp_password_expires_at"]
     if must_change and expires and datetime.now(timezone.utc) > expires:
+        _sign_in_failed(user, throttle_key, ip, "temporary_password_expired")
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
-            "This temporary password has expired (they work for 15 minutes). If you're still signed in "
-            "somewhere, ask the assistant to reset your password again; otherwise contact IT support.",
+            "This temporary password has expired. Choose Forgot password? to reset it with a code sent to "
+            "your work email, or ask IT support for a new one.",
         )
 
     token = create_access_token(subject=str(user["id"]), role=user["role"], name=user["name"],
                                 password_change_only=must_change)
+    log_action(str(user["id"]), "signed_in", "user", str(user["id"]),
+               {"with_temporary_password": True} if must_change else {}, ip=ip)
     return LoginResponse(
         access_token=token,
         user=UserOut(
@@ -114,7 +119,8 @@ def change_password(req: ChangePasswordRequest, current_user: User = Depends(get
     if current_user.must_change_password and current_user.temp_password_expires_at \
             and datetime.now(timezone.utc) > current_user.temp_password_expires_at:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
-                            "This temporary password has expired. Please ask for a new password reset.")
+                            "This temporary password has expired. Choose Forgot password? on the sign-in page, "
+                            "or ask IT support for a new one.")
     if problem := password_problem(req.new_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
     if req.new_password == req.current_password:
@@ -132,10 +138,18 @@ def change_password(req: ChangePasswordRequest, current_user: User = Depends(get
 
 
 @router.post("/logout")
-def logout(current_user: User = Depends(get_current_user)):
-    # JWTs are stateless and not server-tracked (no deny-list) — logout is a client-side
-    # no-op acknowledgement: the frontend drops the token.
+def logout(request: Request, current_user: User = Depends(get_current_user)):
+    # JWTs are stateless and not server-tracked (no deny-list): the frontend drops the token.
+    # This only records the sign-out in the audit log.
+    log_action(str(current_user.id), "signed_out", "user", str(current_user.id), {}, ip=client_ip(request))
     return {"success": True}
+
+
+def _sign_in_failed(user, email: str, ip: str, reason: str) -> None:
+    """Audit entry for a refused sign-in. Attempts while blocked aren't written (the block itself
+    is, once: login_guard's `login_locked`), so wrong passwords can't flood the log."""
+    log_action(str(user["id"]) if user else None, "sign_in_failed", "user", str(user["id"]) if user else None,
+               {"email": email, "reason": reason}, ip=ip)
 
 
 @router.get("/me", response_model=UserOut)

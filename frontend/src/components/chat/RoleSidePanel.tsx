@@ -2,7 +2,7 @@
  * live AgentActivityPanel; everyone else gets a panel built around their own work:
  *   - employee: their own recent tickets
  *   - hr:       pending leave requests + upcoming approved leave
- * Every variant opens with a plain-language status line ("Iris, IT Support, is working on it")
+ * Every variant opens with a plain-language status line ("The IT Support Agent, IT Support, is working on it")
  * so the person still knows the assistant is busy, without the agent internals.
  *
  * `refreshKey` changes after each finished chat turn, so a ticket or approval the assistant just
@@ -43,7 +43,7 @@ function StatusHeader({ activeAgent }: { activeAgent: string | null }) {
       <div>
         <h2 style={{ fontSize: "1rem" }}>{working ? "Working on it" : "Assistant ready"}</h2>
         <p style={{ fontSize: "0.8125rem", marginTop: 2 }}>
-          {working ? `${working.name}, ${working.role}, is handling your question.` : "Ask a question to get started."}
+          {working ? `The ${working.name} is handling your question.` : "Ask a question to get started."}
         </p>
       </div>
     </div>
@@ -153,7 +153,7 @@ function EmployeeContent({ refreshKey, itSupport = false }: { refreshKey: number
       {itSupport && (
         <Section title="Your IT work" linkTo="/app/overview" linkLabel="IT queue">
           <p style={{ fontSize: "0.8125rem", color: "var(--text-secondary)" }}>
-            This page is for your own questions. The IT tickets you work on are on your Overview and Tickets pages.
+            Ask here for help with a ticket too: mention its number (like TCK-1008), or open the ticket and choose "Ask the Assistant how to solve this ticket". Your tickets are on the Overview and Tickets pages.
           </p>
         </Section>
       )}

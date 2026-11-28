@@ -14,7 +14,7 @@
  * text; 10 MB each; the server checks them again). Pictures show as small previews, other files as
  * a card with Download. The person who added a file, or an admin, can remove it. */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Download, FileText, Paperclip, Plus, Trash2, X } from "lucide-react";
 
 import { apiBlob, apiDelete, apiGet, apiPatch, apiPost, apiUploadFiles, saveBlob } from "../../api/client";
@@ -383,7 +383,9 @@ function TicketDetailPanel({ ticketId, onClose, onUpdated }: { ticketId: string;
 
       {permissions.staff_view && <AiHandover ticket={ticket} />}
 
-      {manage && !finished && (ticket.context?.kind === "password_reset_blocked" || ticket.context?.kind === "password_reset") &&
+      {manage && <StaffHelp ticketId={ticket.id} />}
+
+      {manage && !finished && ticket.context?.kind === "helpdesk_password" && ticket.user_id !== user?.id &&
         (user?.role === "it_support" || user?.role === "admin") && (
         <PasswordResetSection detail={detail} saving={saving} run={run} />
       )}
@@ -409,31 +411,22 @@ function TicketDetailPanel({ ticketId, onClose, onUpdated }: { ticketId: string;
 
 type RunFn = (action: () => Promise<TicketDetail>, done: string) => Promise<boolean>;
 
-const ACCOUNT_OPTIONS: { system: string; label: string }[] = [
-  { system: "windows", label: "Windows / VPN login (also HelpDesk sign-in)" },
-  { system: "email", label: "Email (Outlook)" },
-  { system: "payroll", label: "Payroll portal" },
-  { system: "hr_portal", label: "HR portal" },
-];
-
-/** A password ticket (the reset was blocked after 3 wrong codes, or the assistant couldn't verify
- * the person): once IT support has confirmed it's really them, they issue a temporary password
- * for the right company account here and pass it on themselves. It's shown once and never stored
- * on the ticket. */
+/** A "can't sign in" ticket from the sign-in page (Forgot password? -> "I can't open my email"):
+ * once IT support has confirmed it's really the person, they issue a temporary HelpDesk password
+ * here and pass it on themselves. It's shown once and never stored on the ticket. Other passwords
+ * (Outlook, Teams, Windows, Git...) are reset in those systems, not here. */
 function PasswordResetSection({ detail, saving, run }: { detail: TicketDetail; saving: boolean; run: RunFn }) {
   const { ticket } = detail;
-  const [system, setSystem] = useState(ticket.context?.account ?? "windows");
   const [confirmed, setConfirmed] = useState(false);
-  const [issued, setIssued] = useState<{ password: string; expires: string; account: string } | null>(null);
+  const [issued, setIssued] = useState<{ password: string; expires: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const firstName = ticket.user_name.split(" ")[0];
-  const blocked = ticket.context?.kind === "password_reset_blocked";
 
   async function issue() {
     await run(async () => {
-      const res = await apiPost<TemporaryPasswordResponse>(`/tickets/${ticket.id}/temporary-password`, { system });
+      const res = await apiPost<TemporaryPasswordResponse>(`/tickets/${ticket.id}/temporary-password`);
       setIssued({
-        password: res.temporary_password, account: res.account,
+        password: res.temporary_password,
         expires: new Date(res.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       });
       return res.ticket;
@@ -452,12 +445,12 @@ function PasswordResetSection({ detail, saving, run }: { detail: TicketDetail; s
 
   return (
     <>
-      <h3 style={sectionTitle}>Password reset</h3>
+      <h3 style={sectionTitle}>HelpDesk password</h3>
       <div style={box}>
         {issued ? (
           <>
             <p style={{ margin: 0 }}>
-              Temporary {issued.account} password for {ticket.user_name}:{" "}
+              Temporary HelpDesk password for {ticket.user_name}:{" "}
               <code style={{ fontSize: "1rem", fontWeight: 700 }}>{issued.password}</code>
             </p>
             <p style={{ margin: "var(--space-2) 0 0", color: "var(--text-muted)" }}>
@@ -471,27 +464,10 @@ function PasswordResetSection({ detail, saving, run }: { detail: TicketDetail; s
         ) : (
           <>
             <p style={{ margin: 0 }}>
-              {blocked
-                ? `${firstName}'s self-service reset was blocked after 3 wrong codes, so their password hasn't changed.`
-                : `The assistant couldn't check it was really ${firstName}, so it didn't reset anything.`}{" "}
-              First confirm it's really them (for example on a video call), then issue a temporary password.
+              {firstName} asked for help from the sign-in page because they can't open their work email to get a reset
+              code. Anyone could have typed their email there, so first confirm it's really them (for example by phone or
+              in person), then issue a temporary password.
             </p>
-            <label style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: "var(--space-3)", fontWeight: 600 }}>
-              Account
-              <select
-                value={system}
-                onChange={(e) => setSystem(e.target.value)}
-                style={{
-                  fontFamily: "var(--font-body)", fontSize: "0.875rem", padding: "var(--space-2) var(--space-3)",
-                  borderRadius: "var(--radius-md)", border: "1px solid var(--border-strong)",
-                  background: "var(--bg-elevated)", color: "var(--text-primary)",
-                }}
-              >
-                {ACCOUNT_OPTIONS.map((o) => (
-                  <option key={o.system} value={o.system}>{o.label}</option>
-                ))}
-              </select>
-            </label>
             <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: "var(--space-3)" }}>
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
               I've confirmed this is really {ticket.user_name}
@@ -507,6 +483,18 @@ function PasswordResetSection({ detail, saving, run }: { detail: TicketDetail; s
 }
 
 /** What the AI tried before it handed over, so nobody has to ask the employee to start again. */
+/** Opens "Ask the Assistant" with this ticket attached: for the team, the assistant then helps
+ * solve it from the company guides, past tickets, the ticket and the person's records. */
+function StaffHelp({ ticketId }: { ticketId: string }) {
+  return (
+    <p style={{ margin: "var(--space-4) 0 0", fontSize: "0.8125rem" }}>
+      <Link to={`/app/assistant?ticket=${ticketId}`} style={{ color: "var(--accent-primary)", fontWeight: 600 }}>
+        Ask the Assistant how to solve this ticket →
+      </Link>
+    </p>
+  );
+}
+
 function AiHandover({ ticket }: { ticket: TicketDetail["ticket"] }) {
   const ctx = ticket.context ?? {};
   const sources = (ctx.sources ?? []).map((s) => s.title || s.source_name).filter(Boolean);
@@ -849,7 +837,7 @@ function Thread({ events, staffView, ticketId, saving, run }: {
         {events.map((e) => {
           const isMessage = CONVERSATION_TYPES.has(e.type);
           const internal = e.visibility === "internal";
-          const actor = e.actor === "tess" ? "Tess (AI)" : e.actor;
+          const actor = e.actor === "tess" ? "Ticket Agent (AI)" : e.actor;
           return (
             <li key={e.id} style={{
               fontSize: "0.8125rem", paddingLeft: "var(--space-3)",

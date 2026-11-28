@@ -1,13 +1,13 @@
-"""Atlas shows the person their OWN payslip in the chat.
+"""The Task Action Agent shows the person their OWN payslip in the chat.
 
   "I want my payslip", "show my payslip for October", "last month's pay slip"
-  -> Sage sends it straight to Atlas (a word check, like leave and password requests), and Atlas
+  -> the Front Desk Agent sends it straight to the Task Action Agent (a word check, like leave and password requests), and the Task Action Agent
      replies with that month's gross pay, each deduction and the net pay, plus which other months
      are available. Nothing else to click and no "did this solve it?" question.
 
-Only ever the signed-in person's own payslip: someone else's ("Priya's payslip") is stopped by Gus
+Only ever the signed-in person's own payslip: someone else's ("Priya's payslip") is stopped by the Privacy Agent
 before routing. Problems with a payslip ("my payslip looks wrong", "what are the deductions on my
-payslip?") are NOT this: they stay questions for Hana, who can raise an HR ticket.
+payslip?") are NOT this: they stay questions for the HR Support Agent, who can raise an HR ticket.
 Plain rules, no LLM, so it behaves the same in LLM_MOCK_MODE. Every view is audited
 (hr_system.get_payslip -> view_payslip).
 """
@@ -22,7 +22,7 @@ _WANTS = re.compile(
     rf"|^\s*{_PAYSLIP}\s*(?:please|pls)?\s*[?.!]*$",
     re.IGNORECASE,
 )
-# A problem with a payslip, or a question about how payslips work: Hana answers those.
+# A problem with a payslip, or a question about how payslips work: The HR Support Agent answers those.
 _NOT_A_VIEW = re.compile(
     r"\b(?:wrong|incorrect|mistake|error|issue|problem|missing|not (?:received|got|get)|didn'?t (?:get|receive)|"
     r"discrepanc\w*|dispute|tax code|explain|meaning|mean|why|how (?:do|does|can|to)|when|change|bank|correct(?:ion)?)\b",

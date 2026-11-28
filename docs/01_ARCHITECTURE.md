@@ -33,17 +33,17 @@ guard -> supervisor -> (it_support | hr_policy | other_reply)
 - **guard** runs first on every turn: rule-based checks (no LLM) for requests to another
   person's personal/payroll data and prompt-injection patterns. Blocks and logs to `audit_log`
   before any other agent sees the message.
-- **supervisor** (Sage) returns strict JSON `{route, confidence, needs_action, intent}`. Routes
+- **supervisor** (the Front Desk Agent) returns strict JSON `{route, confidence, needs_action, intent}`. Routes
   to `OTHER` and asks a clarifying question if `confidence < 0.55`.
-- **it_support** (Iris) / **hr_policy** (Hana) retrieve from `kb_chunks` via the bandit-selected
+- **it_support** (the IT Support Agent) / **hr_policy** (the HR Support Agent) retrieve from `kb_chunks` via the bandit-selected
   strategy, answer with cited sources, set `unresolved=true` if the retrieved text doesn't
   support an answer.
-- **action** (Atlas) only runs if `needs_action`. Tool calls: `reset_password`,
+- **action** (the Task Action Agent) only runs if `needs_action`. Tool calls: `reset_password`,
   `request_access` (pauses the graph via a LangGraph interrupt pending admin approval; was
   "manager" before the 2026-11-19 role change),
   `apply_leave`, `get_leave_balance`, `unlock_account`.
-- **ticketing** (Tess) only runs if unresolved/escalated/user asked for a human.
-- **feedback** (Finn) always runs last: emits `feedback_requested`, and on the user's rating,
+- **ticketing** (the Ticket Agent) only runs if unresolved/escalated/user asked for a human.
+- **feedback** (the Feedback Agent) always runs last: emits `feedback_requested`, and on the user's rating,
   computes the LinUCB reward and updates `bandit_state`.
 
 Full state is persisted step by step to `agent_events` (ordered by `seq` within a `run_id`).
@@ -58,7 +58,7 @@ Full state is persisted step by step to `agent_events` (ordered by `seq` within 
   "agent": "it_support",
   "status": "retrieving",
   "action": "hybrid_search",
-  "caption": "Iris is checking the IT runbooks for VPN error 619.",
+  "caption": "The IT Support Agent is checking the IT runbooks for VPN error 619.",
   "detail": {"strategy": "hybrid_rerank", "top_chunks": [{"id": "...", "title": "VPN Error 619", "score": 0.91}]},
   "model": "gemini-flash-lite",
   "latency_ms": 420,
@@ -110,9 +110,9 @@ captions themselves are live in every chat turn and in Control Room's live feed 
 
 Pause/resume saves where a run stopped in **PostgreSQL** (LangGraph's `AsyncPostgresSaver`,
 tables from migration `0017`, since 2026-11-27; before that an in-memory `MemorySaver`). A paused
-chat (waiting for an approval, a yes / no, a reset code or a leave detail) survives a backend
+chat (waiting for an approval, a yes / no, "which password?" or a leave detail) survives a backend
 restart and can be resumed by any backend process. A run's saved state is deleted when it
-finishes, fails or is abandoned. Secrets (a temporary password) are never put in the graph state.
+finishes, fails or is abandoned. No secret is ever put in the graph state (the chat no longer handles passwords).
 The live event stream to an open chat window is still in memory (`agents/events.py`), so a
 restart cuts that window's connection; the run itself carries on. See `docs/06_DECISIONS.md`.
 

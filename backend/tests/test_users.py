@@ -84,7 +84,7 @@ def test_only_admins_can_manage_people():
 
 
 def test_adding_a_person_gives_a_7_day_first_password_and_leave_balances():
-    created = _add("Newstarter", personal_email="new.starter@gmail.com")
+    created = _add("Newstarter")
     person = created["person"]
     assert person["first_sign_in_pending"] is True
     assert person["email"] == f"zz.newstarter@{DOMAIN}"
@@ -114,10 +114,6 @@ def test_emails_must_be_unique_and_valid():
         "name": "ZZ Bad", "email": "not-an-email", "role": "employee", "department": "Testing"})
     assert res.status_code == 422
     res = client.post("/api/admin/users", headers=_h(ALEX), json={
-        "name": "ZZ Same", "email": f"zz.same@{DOMAIN}", "personal_email": f"zz.same@{DOMAIN}",
-        "role": "employee", "department": "Testing"})
-    assert res.status_code == 422
-    res = client.post("/api/admin/users", headers=_h(ALEX), json={
         "name": "ZZ Role", "email": f"zz.role@{DOMAIN}", "role": "manager", "department": "Testing"})
     assert res.status_code == 422
 
@@ -126,13 +122,12 @@ def test_editing_a_person():
     person = _add("Editme")["person"]
     res = client.patch(f"/api/admin/users/{person['id']}", headers=_h(ALEX), json={
         "name": "ZZ Edited Name", "title": "Lead Tester", "department": "Quality",
-        "email": f"zz.edited@{DOMAIN}", "personal_email": "edited@gmail.com"})
+        "email": f"zz.edited@{DOMAIN}"})
     assert res.status_code == 200, res.text
     edited = res.json()["person"]
-    assert (edited["name"], edited["title"], edited["department"], edited["email"], edited["personal_email"]) == (
-        "ZZ Edited Name", "Lead Tester", "Quality", f"zz.edited@{DOMAIN}", "edited@gmail.com")
-    cleared = client.patch(f"/api/admin/users/{person['id']}", headers=_h(ALEX), json={"personal_email": None})
-    assert cleared.json()["person"]["personal_email"] is None
+    assert (edited["name"], edited["title"], edited["department"], edited["email"]) == (
+        "ZZ Edited Name", "Lead Tester", "Quality", f"zz.edited@{DOMAIN}")
+    assert "personal_email" not in edited, "personal emails were removed (migration 0022)"
     # Taking someone else's email is refused.
     assert client.patch(f"/api/admin/users/{person['id']}", headers=_h(ALEX), json={"email": EMMA}).status_code == 409
 

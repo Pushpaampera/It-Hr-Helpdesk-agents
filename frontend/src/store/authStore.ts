@@ -38,6 +38,9 @@ type AuthState = {
   error: string | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  /** Signing out on purpose (the Sign out button): tells the server first, for the audit log,
+   * then drops the session. Automatic sign-outs (an expired session) use `logout`. */
+  signOut: () => void;
   refreshMe: () => Promise<void>;
   /** Chooses a new password (required after signing in with a temporary one); the server
    * returns a normal session, which replaces the limited one. */
@@ -69,6 +72,16 @@ export const useAuthStore = create<AuthState>()(
 
       logout: () => {
         set({ token: null, user: null, isAuthenticated: false, error: null });
+      },
+
+      signOut: () => {
+        const token = get().token;
+        if (token) {
+          // Fire and forget (keepalive survives the page changing); a failure never blocks signing out.
+          fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` }, keepalive: true })
+            .catch(() => {});
+        }
+        get().logout();
       },
 
       changePassword: async (currentPassword: string, newPassword: string) => {

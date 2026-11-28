@@ -1,4 +1,4 @@
-"""Shared retrieval + answer-synthesis logic used by both Iris (IT Support) and Hana (HR
+"""Shared retrieval + answer-synthesis logic used by both the IT Support Agent and the HR Support Agent (HR
 Policy). Picks a retrieval strategy via the live LinUCB bandit, retrieves from kb_chunks, and
 synthesizes a cited answer (real LLM call, or a deterministic template in LLM_MOCK_MODE)."""
 import re

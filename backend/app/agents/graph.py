@@ -1,20 +1,18 @@
-"""LangGraph wiring: guard -> supervisor -> (action if it's a request to DO something | password_reset |
+"""LangGraph wiring: guard -> supervisor -> (action if it's a request to DO something | password_help |
 it_support | hr_policy | other_reply) -> ticketing (if unresolved/escalated) -> feedback. A completed action
-ends without the "did this solve your problem?" question; if Atlas can't tell what to do, the
+ends without the "did this solve your problem?" question; if the Task Action Agent can't tell what to do, the
 question goes to the knowledge agent instead.
 
-password_reset (Atlas, see app/agents/password_reset.py) explains the steps, asks before doing
-anything, emails a code and waits for it: each of those waits is a NodeInterrupt resumed by the
-person's next chat message, like the confirm_resolution/offer_ticket gates.
+password_help (the Task Action Agent, see app/agents/password_help.py): "I forgot my Outlook password" raises an IT
+support ticket straight away (IT resets it in that system's own tools). If the message doesn't say
+which password, the Task Action Agent asks first: a NodeInterrupt resumed by the person's next chat message, like
+the confirm_resolution/offer_ticket gates. Nothing is reset in the chat.
 
 request_access pauses the graph via a LangGraph NodeInterrupt; approvals.decide() in the
 routers layer resumes it. Where a paused run stopped is saved in PostgreSQL (LangGraph's
 AsyncPostgresSaver, tables from migration 0017, one connection per chat turn), so a paused chat
 survives a backend restart and can be resumed by any backend process. A run's saved state is
 deleted when it finishes, fails or is abandoned, so only waiting chats are kept.
-
-Secrets never go into the graph state, because the state is saved in the database: a temporary
-password is held in RunContext.private_answer for the one step that shows it.
 """
 import asyncio
 import logging
@@ -34,15 +32,16 @@ from app.agents import hr_policy as hr_policy_agent
 from app.agents import it_support as it_support_agent
 from app.agents import leave_request as leave
 from app.agents import spelling
-from app.agents import password_reset as pw_reset
+from app.agents import password_help as pw_help
 from app.agents import payslip as payslip_view
 from app.agents import supervisor as supervisor_agent
 from app.agents import ticketing as ticketing_agent
+from app.agents import understand
 from app.agents.events import EventSink, drop_queue, get_queue
 from app.agents.runs_store import create_run, get_run, last_event_seq, update_run
 from app.db import psycopg_conninfo
 from app.mock_apis import approvals as approvals_api
-from app.mock_apis import company_accounts, hr_system, it_system, log_action
+from app.mock_apis import hr_system
 from app.mock_apis.directory import get_user
 from app import observability
 
@@ -137,21 +136,20 @@ class AgentState(TypedDict):
     clarify: NotRequired[bool]
     vague: NotRequired[bool]
     suggestions: NotRequired[list]
-    # Password reset (Atlas): set when the message asks to reset the person's own password.
-    wants_password_reset: NotRequired[bool]
-    # Leave request (Atlas, step by step): set when the message asks for leave.
+    did_you_mean: NotRequired[list]
+    # Password help (The Task Action Agent): set when the message is about the person's own forgotten password.
+    wants_password_help: NotRequired[bool]
+    # Leave request (The Task Action Agent, step by step): set when the message asks for leave.
     wants_leave: NotRequired[bool]
-    # Payslip (Atlas): set when the message asks to see the person's own payslip.
+    # Payslip (The Task Action Agent): set when the message asks to see the person's own payslip.
     wants_payslip: NotRequired[bool]
     # The person's own words, when spelling fixes changed what the agents read (state["query"]).
     original_query: NotRequired[str]
-    # Which account the action agent's tool call named ('email', 'windows', ...), if any.
-    reset_system: NotRequired[str | None]
-    # 3 wrong codes: Tess opens the IT ticket straight away (no "want a ticket?" question).
-    reset_blocked: NotRequired[bool]
-    # Shown in front of the "want a ticket?" question (e.g. the code email couldn't be sent).
-    offer_intro: NotRequired[str]
-    # Who wrote the final answer when it isn't the route's specialist ("action" = Atlas).
+    # Which password the action agent's tool call named ('microsoft', 'windows', ...), if any.
+    named_account: NotRequired[str | None]
+    # The password the Task Action Agent raises an IT ticket for (password_help.ACCOUNTS key): The Ticket Agent opens it.
+    password_account: NotRequired[str]
+    # Who wrote the final answer when it isn't the route's specialist ("action" = the Task Action Agent).
     author: NotRequired[str]
 
 
@@ -160,11 +158,6 @@ class RunContext:
         self.run_id = run_id
         self.user = user
         self.sink = sink
-        # An answer holding a secret (a temporary password), shown to the person in place of
-        # state["answer"]. Kept only here, in memory, for the step that shows it: the graph
-        # state is saved in the database and must never contain it. state["answer"] holds the
-        # same reply without the password (what traces get).
-        self.private_answer: str | None = None
 
 
 def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
@@ -187,38 +180,38 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
         # answer it directly instead of letting it fall through to a generic OTHER reply.
         if general_chat.small_talk_kind(state["query"]):
             await ctx.sink.emit(
-                "supervisor", "completed", action="route", caption="Sage is answering this one directly.",
+                "supervisor", "completed", action="route", caption="The Front Desk Agent is answering this one directly.",
                 detail={"route": "OTHER", "confidence": 1.0, "intent": "small talk"},
             )
             return {"route": "OTHER", "confidence": 1.0, "needs_action": False, "intent": "small talk"}
-        # "I forgot my password" (any role, even said to the HR side): always IT, always Atlas's
-        # verified reset. Decided by a word check, so it never depends on a model's guess.
-        if pw_reset.is_reset_request(state["query"]):
+        # "I forgot my password" (any role, even said to the HR side): always IT, always the Task Action Agent's
+        # password help (an IT ticket). Decided by a word check, so it never depends on a model's guess.
+        if pw_help.is_reset_request(state["query"]):
             await ctx.sink.emit(
                 "supervisor", "completed", action="route",
-                caption="Sage saw this is a password reset and handed it to Atlas, the Task Doer, on the IT side.",
+                caption="The Front Desk Agent saw this is a forgotten password and handed it to the Task Action Agent on the IT side.",
                 detail={"route": "IT", "confidence": 1.0, "intent": "password reset"},
             )
             await ctx.sink.emit_handoff("supervisor", "action", "password reset")
             return {"route": "IT", "confidence": 1.0, "needs_action": True, "intent": "password reset",
-                    "vague": False, "wants_password_reset": True}
-        # "I want a leave" / "i want to put a sick leave tomorrow": always HR, always Atlas's
+                    "vague": False, "wants_password_help": True}
+        # "I want a leave" / "i want to put a sick leave tomorrow": always HR, always the Task Action Agent's
         # step-by-step leave request (a word check, so a model can't mistake it for a question).
         if leave.is_leave_request(state["query"]):
             await ctx.sink.emit(
                 "supervisor", "completed", action="route",
-                caption="Sage saw this is a leave request and handed it to Atlas, the Task Doer, to send to HR.",
+                caption="The Front Desk Agent saw this is a leave request and handed it to the Task Action Agent to send to HR.",
                 detail={"route": "HR", "confidence": 1.0, "intent": "leave request"},
             )
             await ctx.sink.emit_handoff("supervisor", "action", "leave request")
             return {"route": "HR", "confidence": 1.0, "needs_action": True, "intent": "leave request",
                     "vague": False, "wants_leave": True}
-        # "I want my payslip": always HR, always Atlas showing the person's own payslip (a word
-        # check; "my payslip looks wrong" is not this and stays a question for Hana).
+        # "I want my payslip": always HR, always the Task Action Agent showing the person's own payslip (a word
+        # check; "my payslip looks wrong" is not this and stays a question for the HR Support Agent).
         if payslip_view.is_payslip_request(state["query"]):
             await ctx.sink.emit(
                 "supervisor", "completed", action="route",
-                caption="Sage saw this is a request to see a payslip and handed it to Atlas, the Task Doer.",
+                caption="The Front Desk Agent saw this is a request to see a payslip and handed it to the Task Action Agent.",
                 detail={"route": "HR", "confidence": 1.0, "intent": "view payslip"},
             )
             await ctx.sink.emit_handoff("supervisor", "action", "view payslip")
@@ -231,8 +224,25 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
             model=result["model"], latency_ms=result["latency_ms"],
             tokens_in=result["tokens_in"], tokens_out=result["tokens_out"],
         )
+        if result["route"] == "OTHER":
+            # No IT / HR words recognised: predict what it's about by meaning before giving up
+            # (agents/understand.py), so "my account is lockd" or "mail box full" still get help.
+            guess = understand.best_guess(state["query"])
+            if guess.confident:
+                agent = "it_support" if guess.dept == "IT" else "hr_policy"
+                await ctx.sink.emit(
+                    "supervisor", "completed", action="route",
+                    caption=f"The Front Desk Agent wasn't sure of the wording, but it looks like \"{guess.title}\", so it sent it on.",
+                    detail={"route": guess.dept, "confidence": round(guess.score, 2), "intent": "best guess"},
+                )
+                await ctx.sink.emit_handoff("supervisor", agent, "best guess")
+                return {"route": guess.dept, "confidence": round(guess.score, 2), "needs_action": False,
+                        "intent": f"best guess: {guess.title}", "vague": False}
+            if guess.worth_asking:
+                return {"route": "OTHER", "confidence": result["confidence"], "needs_action": False,
+                        "intent": "did you mean", "vague": False, "did_you_mean": guess.suggestions}
         if result["route"] in ("IT", "HR"):
-            # Requests to DO something go straight to Atlas; questions go to the knowledge agent.
+            # Requests to DO something go straight to the Task Action Agent; questions go to the knowledge agent.
             vague = result["vague"] or clarify.find_vague_subject(state["query"]) is not None
             if result["needs_action"] and not vague:
                 friendly_agent = "action"
@@ -249,16 +259,20 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
         kind = general_chat.small_talk_kind(state["query"])
         if kind:
             return {"answer": general_chat.small_talk_reply(kind, first_name), "unresolved": False}
+        if state.get("did_you_mean"):
+            # Somewhat close to some guides: offer them instead of guessing or giving up.
+            await ctx.sink.emit("supervisor", "completed", action="did_you_mean",
+                                caption="The Front Desk Agent wasn't sure what was meant, so it offered the closest topics.",
+                                detail={"suggestions": state["did_you_mean"]})
+            return {"answer": understand.did_you_mean_reply(understand.Guess()), "unresolved": False,
+                    "suggestions": list(state["did_you_mean"])}
 
-        # A general question that isn't IT or HR: answer it like a normal assistant would. Unsafe
-        # or private-data requests were already stopped by the Guard before routing.
-        await ctx.sink.emit("supervisor", "working", caption="Sage is answering a general question.")
-        result = await general_chat.general_answer(state["query"], first_name)
-        await ctx.sink.emit(
-            "supervisor", "completed", action="answer", model=result.model, latency_ms=result.latency_ms,
-            tokens_in=result.tokens_in, tokens_out=result.tokens_out,
-        )
-        return {"answer": result.text.strip(), "unresolved": False}
+        # Nothing in the company's IT and HR help matched, even by meaning: it's outside what the
+        # assistant answers. Declined politely, with or without an AI model (operator, 2026-11-27):
+        # no general-knowledge answers, and no model call.
+        await ctx.sink.emit("supervisor", "completed", action="out_of_scope",
+                            caption="The Front Desk Agent found nothing about this in Ampera's IT or HR help, so it said so.")
+        return {"answer": general_chat.out_of_scope_reply(state["query"], first_name), "unresolved": False}
 
     def _is_vague(state: AgentState) -> bool:
         if state.get("clarified"):
@@ -335,29 +349,29 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
 
         result = await action_agent.decide_and_execute(state["query"], ctx.user["id"], ctx.run_id)
         if not result.get("tool") or result.get("message") == "Action not recognized.":
-            # Atlas couldn't tell what to do: answer it as a question instead (knowledge agent).
-            await ctx.sink.emit("action", "completed", caption="Atlas handed this back to be answered as a question.",
+            # The Task Action Agent couldn't tell what to do: answer it as a question instead (knowledge agent).
+            await ctx.sink.emit("action", "completed", caption="The Task Action Agent handed this back to be answered as a question.",
                                 model=result.get("model"), latency_ms=result.get("latency_ms"),
                                 tokens_in=result.get("tokens_in"), tokens_out=result.get("tokens_out"))
             return {"needs_action": False, "action_fallback": True}
         if result.get("tool") == "apply_leave":
-            await ctx.sink.emit("action", "completed", caption="Atlas will put the leave request together with you first.",
+            await ctx.sink.emit("action", "completed", caption="The Task Action Agent will put the leave request together with you first.",
                                 model=result.get("model"), latency_ms=result.get("latency_ms"),
                                 tokens_in=result.get("tokens_in"), tokens_out=result.get("tokens_out"))
             return {"wants_leave": True}
         if result.get("tool") == "get_payslip":
-            await ctx.sink.emit("action", "completed", caption="Atlas will look up your own payslip.",
+            await ctx.sink.emit("action", "completed", caption="The Task Action Agent will look up your own payslip.",
                                 model=result.get("model"), latency_ms=result.get("latency_ms"),
                                 tokens_in=result.get("tokens_in"), tokens_out=result.get("tokens_out"))
             return {"wants_payslip": True}
         if result.get("tool") == "reset_password":
-            # Never reset straight away: go through the explained, email-verified flow.
-            await ctx.sink.emit("action", "completed", caption="Atlas will check it's really you before resetting the password.",
+            # Never reset anything here: IT support does it, from a ticket (password_help).
+            await ctx.sink.emit("action", "completed", caption="The Task Action Agent will ask IT support to reset the password.",
                                 model=result.get("model"), latency_ms=result.get("latency_ms"),
                                 tokens_in=result.get("tokens_in"), tokens_out=result.get("tokens_out"))
-            system = (result.get("args") or {}).get("system")
-            return {"wants_password_reset": True,
-                    "reset_system": system if system in company_accounts.SYSTEMS else None}
+            account = (result.get("args") or {}).get("system")
+            return {"wants_password_help": True,
+                    "named_account": account if account in pw_help.ACCOUNTS else None}
         await ctx.sink.emit(
             "action", "tool_call", action=result.get("tool"),
             detail={"tool": result.get("tool"), "args": result.get("args")},
@@ -376,171 +390,52 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
         return {"answer": answer, "unresolved": False}
 
     async def _ask(prompt: str, gate: str, caption: str | None = None, options: list[str] | None = None) -> None:
-        """Atlas asks the person something and the run waits for their next chat message."""
+        """The Task Action Agent asks the person something and the run waits for their next chat message."""
         await ctx.sink.emit_confirmation_required(prompt, gate, agent="action", caption=caption, options=options)
         raise NodeInterrupt("awaiting_user_confirmation")
 
-    def _announce(user_id: str, kind: str, title: str, body: str) -> None:
-        """Bell + email (security notices are always 'important'), off the event loop."""
-        from app.notify import notify
-
-        asyncio.get_running_loop().run_in_executor(
-            None, lambda: notify(user_id, kind, title, body, link="/app/assistant", important=True)
-        )
-
-    async def _needs_it_support(user_id: str, intro: str, step: str, audit: str) -> dict:
-        """Atlas can't verify the person here: explain, then offer a ticket for IT support."""
-        log_action(user_id, audit, "user", user_id, {})
-        await ctx.sink.emit("action", "completed", action="password_reset", detail={"tool": "password_reset", "step": step},
-                            caption="Atlas can't check it's really you here, so IT support needs to help.")
-        return {"user_reply": None, "unresolved": True, "answer": "", "sources": [], "offer_intro": intro}
-
-    async def _explain(reset: dict, person: dict) -> dict:
-        """Explains the steps and waits for a yes. If the code would have nowhere to go (a work
-        email password but no personal email on file), says so and offers IT support instead."""
-        if not pw_reset.code_destination(reset["system"], person)[0]:
-            pw_reset.update(str(reset["id"]), system=reset["system"], status="no_recovery_email")
-            return await _needs_it_support(str(person.get("id") or reset["user_id"]),
-                                           pw_reset.no_recovery_email_intro(person),
-                                           "no_personal_email", "password_reset_no_personal_email")
-        await ctx.sink.emit("action", "tool_call", action="password_reset",
-                            detail={"tool": "password_reset", "step": "explain", "account": reset["system"]},
-                            caption=f"Atlas explained how resetting the {company_accounts.label(reset['system'])} "
-                                    "password works and is waiting for a yes before doing anything.")
-        await _ask(pw_reset.consent_prompt(reset["system"], person), pw_reset.CONSENT_GATE)
-
-    async def node_password_reset(state: AgentState) -> dict:
-        # Like the other gates, which step we're on is read from the database (password_resets),
-        # never from state set before an interrupt: LangGraph drops that.
+    async def node_password_help(state: AgentState) -> dict:
+        """Which password, then the Ticket Agent raises the IT ticket (see app/agents/password_help.py). The
+        only pause is "which password?": a resumed run has the answer in user_reply."""
         user_id = state["user_id"]
-        person = get_user(user_id) or {}
         reply = state.get("user_reply")
-        reset = pw_reset.get_for_run(ctx.run_id)
-        detail = {"tool": "password_reset"}
+        detail = {"tool": "password_help"}
+        done = {"user_reply": None, "unresolved": False, "sources": [], "author": "action"}
 
-        if reset is None:
-            block = pw_reset.active_block(user_id)
-            if block:
-                await ctx.sink.emit("action", "completed", action="password_reset", detail={**detail, "blocked": True},
-                                    caption="Atlas found self-service reset is paused for this person; IT support has it in hand.")
-                return {"answer": pw_reset.blocked_already_reply(block), "unresolved": False, "sources": [],
-                        "author": "action", "user_reply": None}
-            system = state.get("reset_system") or pw_reset.system_in(state["query"])
-            reset = pw_reset.create(user_id, ctx.run_id, system)
-            if not system:
-                await ctx.sink.emit("action", "tool_call", action="password_reset", detail={**detail, "step": "which_account"},
-                                    caption="Atlas is asking which account's password you forgot.")
-                await _ask(pw_reset.SYSTEM_PROMPT, pw_reset.SYSTEM_GATE, options=pw_reset.system_options())
-            return await _explain(reset, person)
+        if reply is None:
+            account = state.get("named_account") or pw_help.account_in(state["query"])
+            if not account:
+                # Written before the question, so chat.py can tell a reply to it from a new question.
+                await ctx.sink.emit("action", "tool_call", action="password_help",
+                                    detail={**detail, "step": pw_help.ASKING_STEP},
+                                    caption="The Task Action Agent is asking which password you forgot.")
+                await _ask(pw_help.ACCOUNT_PROMPT, pw_help.ACCOUNT_GATE,
+                           options=[*pw_help.ACCOUNT_OPTIONS, pw_help.CANCEL_OPTION])
+        else:
+            account = pw_help.read_account_reply(reply)
+            if account is None:
+                await _ask(pw_help.ACCOUNT_REASK_PROMPT, pw_help.ACCOUNT_GATE,
+                           options=[*pw_help.ACCOUNT_OPTIONS, pw_help.CANCEL_OPTION])
+            if account == "cancel":
+                await ctx.sink.emit("action", "completed", action="password_help", detail={**detail, "step": "cancelled"},
+                                    caption="The Task Action Agent stopped: nothing was raised.")
+                return {**done, "answer": pw_help.CANCELLED_REPLY}
 
-        reset_id = str(reset["id"])
-        system = reset["system"]
-        account = company_accounts.label(system)
-        detail["account"] = system
-
-        if reset["status"] == "awaiting_system":
-            chosen = pw_reset.read_system_reply(reply or "")
-            if chosen == "cancel":
-                pw_reset.update(reset_id, status="cancelled")
-                return {"user_reply": None, "unresolved": False, "answer": pw_reset.CANCELLED_REPLY,
-                        "sources": [], "author": "action"}
-            if chosen:
-                pw_reset.update(reset_id, system=chosen, status="awaiting_consent")
-                return await _explain({**reset, "system": chosen}, person)
-            await _ask(pw_reset.SYSTEM_REASK_PROMPT, pw_reset.SYSTEM_GATE, options=pw_reset.system_options())
-
-        if reset["status"] == "awaiting_consent":
-            if reply and _is_affirmative(reply):
-                address, sent_to = pw_reset.code_destination(system, person)
-                if not address:  # personal email removed since the steps were explained
-                    pw_reset.update(reset_id, status="no_recovery_email")
-                    return await _needs_it_support(user_id, pw_reset.no_recovery_email_intro(person),
-                                                    "no_personal_email", "password_reset_no_personal_email")
-                await ctx.sink.emit("action", "working", action="send_code", detail={**detail, "step": "send_code"},
-                                    caption=f"Atlas is emailing a 6-digit code to your {sent_to} email.")
-                if not await pw_reset.send_code(reset, person):
-                    return await _needs_it_support(user_id, pw_reset.EMAIL_FAILED_INTRO, "email_failed",
-                                                    "password_reset_email_failed")
-                log_action(user_id, "password_reset_code_sent", "user", user_id,
-                           {"account": account, "sent_to": f"{sent_to} email", "valid_minutes": pw_reset.CODE_MINUTES})
-                await ctx.sink.emit("action", "completed", action="send_code", detail={**detail, "step": "code_sent"},
-                                    caption="Atlas emailed the code and is waiting for you to type it in.")
-                await _ask(pw_reset.code_sent_prompt(system, person), pw_reset.CODE_GATE,
-                           caption="Waiting for the code from your email.")
-            if reply and _is_negative(reply):
-                pw_reset.update(reset_id, status="declined")
-                log_action(user_id, "password_reset_declined", "user", user_id, {"account": account})
-                await ctx.sink.emit("action", "completed", action="password_reset", detail={**detail, "step": "declined"},
-                                    caption="Atlas stopped: you chose not to reset the password.")
-                return {"user_reply": None, "unresolved": False, "answer": pw_reset.DECLINED_REPLY,
-                        "sources": [], "author": "action"}
-            await _ask(pw_reset.CONSENT_REASK_PROMPT, pw_reset.CONSENT_GATE)
-
-        if reset["status"] == "awaiting_code":
-            kind, code = pw_reset.read_code_reply(reply or "")
-            if kind == "cancel":
-                pw_reset.update(reset_id, status="cancelled", code_hash=None)
-                log_action(user_id, "password_reset_cancelled", "user", user_id, {"account": account})
-                await ctx.sink.emit("action", "completed", action="password_reset", detail={**detail, "step": "cancelled"},
-                                    caption="Atlas stopped the reset. Nothing was changed.")
-                return {"user_reply": None, "unresolved": False, "answer": pw_reset.CANCELLED_REPLY,
-                        "sources": [], "author": "action"}
-
-            if kind == "resend":
-                if reset["resends"] >= pw_reset.MAX_RESENDS:
-                    await _ask(pw_reset.RESEND_LIMIT_PROMPT, pw_reset.CODE_GATE)
-                await ctx.sink.emit("action", "working", action="send_code", detail={**detail, "step": "resend_code"},
-                                    caption="Atlas is emailing you a new code.")
-                if not await pw_reset.send_code(reset, person, resend=True):
-                    return await _needs_it_support(user_id, pw_reset.EMAIL_FAILED_INTRO, "email_failed",
-                                                    "password_reset_email_failed")
-                log_action(user_id, "password_reset_code_resent", "user", user_id, {"account": account})
-                await _ask(pw_reset.code_sent_prompt(system, person, resent=True), pw_reset.CODE_GATE,
-                           caption="Waiting for the new code from your email.")
-
-            if kind == "code":
-                outcome, tries_left = pw_reset.check_code(reset, code)
-                if outcome == "ok":
-                    issued = it_system.issue_temporary_password(user_id, user_id, "email_code",
-                                                                {"reset_id": reset_id, "run_id": ctx.run_id}, system=system)
-                    expires = pw_reset.local_time(issued["expires_at"])
-                    await ctx.sink.emit("action", "completed", action="reset_password",
-                                        detail={**detail, "step": "completed"},
-                                        caption=f"Atlas confirmed the code and issued a temporary {account} password "
-                                                "(valid 15 minutes).")
-                    _announce(user_id, "password_reset", f"Your {account} password was reset",
-                              f"Your {account} password was reset in the HelpDesk assistant after you confirmed the code "
-                              f"sent to your email. The temporary password works until {expires} and must be changed "
-                              "when you sign in. If this wasn't you, contact IT support right away.")
-                    # The reply with the password is shown from memory only (see RunContext).
-                    ctx.private_answer = pw_reset.success_reply(system, person, issued["temporary_password"],
-                                                                issued["expires_at"])
-                    return {"user_reply": None, "unresolved": False, "sources": [], "author": "action",
-                            "answer": pw_reset.success_reply_for_trace(system)}
-                if outcome == "expired":
-                    await _ask(pw_reset.EXPIRED_CODE_PROMPT, pw_reset.CODE_GATE)
-                if tries_left > 0:
-                    log_action(user_id, "password_reset_wrong_code", "user", user_id,
-                               {"account": account, "attempt": pw_reset.MAX_ATTEMPTS - tries_left, "tries_left": tries_left})
-                    await ctx.sink.emit("action", "completed", action="check_code", detail={**detail, "step": "wrong_code"},
-                                        caption=f"That code didn't match. {tries_left} tr{'y' if tries_left == 1 else 'ies'} left.")
-                    await _ask(pw_reset.wrong_code_prompt(tries_left), pw_reset.CODE_GATE)
-                log_action(user_id, "password_reset_blocked", "user", user_id,
-                           {"account": account, "wrong_codes": pw_reset.MAX_ATTEMPTS, "reset_id": reset_id})
-                await ctx.sink.emit("action", "completed", action="password_reset", detail={**detail, "step": "blocked"},
-                                    caption=f"Atlas blocked the reset after {pw_reset.MAX_ATTEMPTS} wrong codes and asked Tess for a ticket.")
-                _announce(user_id, "password_reset_blocked", f"{account} password reset blocked",
-                          f"A reset of your {account} password was stopped after {pw_reset.MAX_ATTEMPTS} wrong codes. "
-                          "Your password hasn't changed. IT support will help you reset it. If this wasn't you, "
-                          "tell IT support right away.")
-                return {"user_reply": None, "unresolved": True, "reset_blocked": True, "answer": "", "sources": []}
-
-            # Digits that aren't a 6-digit code (or anything else typed at this step).
-            await _ask(pw_reset.BAD_CODE_PROMPT, pw_reset.CODE_GATE)
-
-        # Already finished (shouldn't be reached): close politely instead of starting over.
-        return {"user_reply": None, "unresolved": False, "sources": [], "author": "action",
-                "answer": "This password reset has already finished. If you still need help, just ask me again."}
+        if account == "helpdesk":
+            await ctx.sink.emit("action", "completed", action="password_help", detail={**detail, "step": "helpdesk"},
+                                caption="The Task Action Agent explained that the HelpDesk password is reset from the sign-in page.")
+            return {**done, "answer": pw_help.HELPDESK_REPLY}
+        existing = pw_help.open_ticket_for(user_id, account)
+        if existing:
+            await ctx.sink.emit("action", "completed", action="password_help",
+                                detail={**detail, "step": "already_open", "account": account},
+                                caption=f"The Task Action Agent found ticket {existing['number']} already open for this password.")
+            return {**done, "answer": pw_help.already_open_reply(account, existing)}
+        await ctx.sink.emit("action", "completed", action="password_help",
+                            detail={**detail, "step": "ticket", "account": account},
+                            caption=f"The Task Action Agent asked the Ticket Agent to raise an IT ticket for the {pw_help.label(account)} password.")
+        await ctx.sink.emit_handoff("action", "ticketing", "password reset")
+        return {"user_reply": None, "password_account": account}
 
     async def _leave_ask(draft: dict, user_id: str, problem: str | None = None) -> dict:
         """Asks for the next missing detail (or the final yes) and waits for the reply."""
@@ -548,15 +443,15 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
         draft = leave.update(str(draft["id"]), status=f"awaiting_{step}")
         if step == "type":
             await _ask(leave.type_prompt(hr_system.get_leave_balances(user_id)), leave.TYPE_GATE,
-                       caption="Atlas is asking what kind of leave you need.", options=leave.TYPE_OPTIONS)
+                       caption="The Task Action Agent is asking what kind of leave you need.", options=leave.TYPE_OPTIONS)
         if step == "dates":
             await _ask(leave.dates_prompt(draft["leave_type"], draft.get("duration_days"), problem), leave.DATES_GATE,
-                       caption="Atlas is asking which days you need.", options=leave.DATE_OPTIONS)
+                       caption="The Task Action Agent is asking which days you need.", options=leave.DATE_OPTIONS)
         if step == "reason":
             await _ask(leave.reason_prompt(draft["leave_type"]), leave.REASON_GATE,
-                       caption="Atlas is asking the reason for HR.", options=leave.REASON_OPTIONS.get(draft["leave_type"]))
+                       caption="The Task Action Agent is asking the reason for HR.", options=leave.REASON_OPTIONS.get(draft["leave_type"]))
         await ctx.sink.emit("action", "tool_call", action="apply_leave", detail={"tool": "apply_leave", "step": "summary"},
-                            caption="Atlas put the leave request together and is waiting for your OK to send it to HR.")
+                            caption="The Task Action Agent put the leave request together and is waiting for your OK to send it to HR.")
         await _ask(leave.confirm_prompt(draft, hr_system.get_leave_balances(user_id)), leave.CONFIRM_GATE,
                    options=leave.CONFIRM_OPTIONS)
         return {}
@@ -587,7 +482,7 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
             draft = leave.create(user_id, ctx.run_id, details)
             draft, problem = _leave_with_dates(draft, user_id, leave.extract_dates(query))
             await ctx.sink.emit("action", "working", action="apply_leave", detail={"tool": "apply_leave", "step": "start"},
-                                caption="Atlas is putting your leave request together.")
+                                caption="The Task Action Agent is putting your leave request together.")
             return await _leave_ask(draft, user_id, problem)
 
         reply = spelling.correct(state.get("user_reply") or "")
@@ -602,7 +497,7 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
                 leave.update(draft_id, status="submitted", leave_request_id=result["leave_request_id"])
                 action_agent._announce_leave_request(user_id, result)
                 await ctx.sink.emit("action", "completed", action="apply_leave", detail={"tool": "apply_leave"},
-                                    caption="Atlas sent the leave request to HR for approval.")
+                                    caption="The Task Action Agent sent the leave request to HR for approval.")
                 return {**done, "answer": leave.submitted_reply(draft)}
             if choice == "cancel":
                 leave.update(draft_id, status="cancelled")
@@ -644,8 +539,8 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
         return await _leave_ask(draft, user_id, problem)
 
     async def node_payslip(state: AgentState) -> dict:
-        """Atlas shows the signed-in person's own payslip (never anyone else's: ctx.user only)."""
-        await ctx.sink.emit("action", "working", caption="Atlas is looking up your payslip.")
+        """The Task Action Agent shows the signed-in person's own payslip (never anyone else's: ctx.user only)."""
+        await ctx.sink.emit("action", "working", caption="The Task Action Agent is looking up your payslip.")
         user_id = ctx.user["id"]
         available = hr_system.list_payslip_months(user_id)
         month = payslip_view.requested_month(state["query"], available)
@@ -657,7 +552,7 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
             slip = hr_system.get_payslip(user_id, month or available[0])
             answer = payslip_view.format_payslip(slip, available) if slip else payslip_view.NO_PAYSLIPS_REPLY
         await ctx.sink.emit("action", "completed", action="get_payslip",
-                            caption="Atlas showed you your own payslip.", detail={"tool": "get_payslip"})
+                            caption="The Task Action Agent showed you your own payslip.", detail={"tool": "get_payslip"})
         return {"answer": answer, "unresolved": False, "sources": [], "author": "action"}
 
     async def node_confirm_resolution(state: AgentState) -> dict:
@@ -687,11 +582,9 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
 
     async def node_offer_ticket(state: AgentState) -> dict:
         reply = state.get("user_reply")
-        intro = state.get("offer_intro")
         if reply is None:
-            question = "Would you like me to open a support ticket so a human can help with this?"
             await ctx.sink.emit_confirmation_required(
-                f"{intro}\n\n{question}" if intro else question,
+                "Would you like me to open a support ticket so a human can help with this?",
                 "ticket_offer", sources=state.get("sources", []),
             )
             raise NodeInterrupt("awaiting_user_confirmation")
@@ -711,24 +604,16 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
     async def node_ticketing(state: AgentState) -> dict:
         await ctx.sink.emit("ticketing", "working")
         user_id = state["user_id"]
-        if state.get("reset_blocked"):
-            return await _password_reset_ticket(state)
-        if state.get("offer_intro"):
-            summary_note = f"{state['offer_intro']} The person asked for a human to help."
-        else:
-            summary_note = (
-                f"The assistant's best attempt: \"{state.get('answer', '')}\"." if state.get("answer")
-                else "No confident automated answer was available."
-            )
+        if state.get("password_account"):
+            return await _password_help_ticket(state)
+        summary_note = (
+            f"The assistant's best attempt: \"{state.get('answer', '')}\"." if state.get("answer")
+            else "No confident automated answer was available."
+        )
         context = {
             "original_question": state["query"], "route": state.get("route"),
             "sources": state.get("sources", []), "summary_note": summary_note,
         }
-        if state.get("wants_password_reset"):
-            # IT support can reset the password straight from this ticket.
-            reset = pw_reset.get_for_run(ctx.run_id) or {}
-            context["kind"] = "password_reset"
-            context["account"] = reset.get("system", "windows")
         result = ticketing_agent.create_ticket(user_id, ctx.run_id, state.get("route", "OTHER"), state["query"], context)
         await ctx.sink.emit(
             "ticketing", "completed", action="create_ticket",
@@ -748,61 +633,38 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
         )
         return {"answer": answer, "ticket_number": result["number"]}
 
-    async def _password_reset_ticket(state: AgentState) -> dict:
-        """3 wrong codes: Tess opens a high-priority IT ticket with the whole story, without asking
-        first (the reset is blocked, so a person has to take over)."""
+    async def _password_help_ticket(state: AgentState) -> dict:
+        """A forgotten password (not the HelpDesk's own): The Ticket Agent raises a high-priority IT ticket
+        without asking "want a ticket?" first, because that's what the person asked for."""
         user_id = state["user_id"]
+        account = state["password_account"]
         person = get_user(user_id) or {}
-        reset = pw_reset.get_for_run(ctx.run_id) or {}
-        sent_at = reset.get("code_sent_at")
-        context = {
-            "original_question": state["query"], "route": "IT", "sources": [],
-            "kind": "password_reset_blocked",
-            "account": reset.get("system", "windows"),
-            "summary_note": (
-                f"Self-service reset of their {company_accounts.label(reset.get('system', 'windows'))} password was "
-                f"blocked after {pw_reset.MAX_ATTEMPTS} wrong verification codes. "
-                f"The code was emailed to their {reset.get('code_sent_to') or 'work'} email"
-                f"{f' at {pw_reset.local_time(sent_at)}' if sent_at else ''}. The password was NOT changed. "
-                "Please confirm it's really them (for example on a video call), then use \"Issue temporary "
-                "password\" on this ticket."
-            ),
-            "wrong_codes": reset.get("attempts", pw_reset.MAX_ATTEMPTS),
-            "codes_resent": reset.get("resends", 0),
-        }
-        result = ticketing_agent.create_ticket(user_id, ctx.run_id, "IT", state["query"], context, priority="high")
-        if reset.get("id"):
-            pw_reset.update(str(reset["id"]), ticket_id=result["ticket_id"])
+        result = ticketing_agent.create_ticket(user_id, ctx.run_id, "IT", state["query"],
+                                               pw_help.ticket_context(state["query"], account), priority="high")
         await ctx.sink.emit(
             "ticketing", "completed", action="create_ticket",
             detail={"ticket_number": result["number"], "assignee": result["assignee_name"]},
         )
+        name = pw_help.label(account) if account != "other" else "a company account"
         asyncio.get_running_loop().run_in_executor(
             None, lambda: ticketing_agent.announce_new_ticket(
                 result, state["query"],
-                body=(f"{person.get('name', 'Someone')}'s password reset was blocked after {pw_reset.MAX_ATTEMPTS} wrong "
-                      "codes. Please confirm it's really them, then issue a temporary password from the ticket."),
+                body=(f"{person.get('name', 'Someone')} forgot their {name} password. Please confirm it's really "
+                      "them, then reset it in that system's own tools."),
             ),
         )
-        who = (f"**{result['assignee_name']}** from IT support" if result["assignee_name"]
-               else "someone from the IT support team")
-        answer = (
-            f"That's {pw_reset.MAX_ATTEMPTS} wrong codes, so I've stopped the reset to keep your account safe. "
-            "Your password hasn't changed.\n\n"
-            f"Tess has opened ticket **{result['number']}** with everything that happened, and {who} will confirm "
-            "it's really you and then help you reset your password. You can follow it on the Tickets page."
-        )
-        return {"answer": answer, "ticket_number": result["number"], "author": "ticketing"}
+        return {"answer": pw_help.ticket_reply(account, result["number"], result["assignee_name"]),
+                "ticket_number": result["number"], "author": "ticketing", "unresolved": False}
 
     async def node_feedback(state: AgentState) -> dict:
         resolved = not state.get("unresolved", False)
         await ctx.sink.emit_final(
-            answer=ctx.private_answer or state.get("answer", "I'm not sure how to help with that."),
+            answer=state.get("answer", "I'm not sure how to help with that."),
             sources=state.get("sources", []), route=state.get("route"), resolved=resolved,
             ticket_number=state.get("ticket_number"), suggestions=state.get("suggestions") or None,
             agent=state.get("author"),
         )
-        await ctx.sink.emit("feedback", "started", caption="Finn is waiting to hear how that went.")
+        await ctx.sink.emit("feedback", "started", caption="The Feedback Agent is waiting to hear how that went.")
 
         if state.get("clarify"):
             # chat.py looks for this outcome to treat the next message as the answer to the
@@ -817,7 +679,6 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
             route=state.get("route"), status="escalated" if state.get("ticket_number") else "resolved",
             outcome=outcome,
         )
-        # Traces get state["answer"], which never holds a temporary password (see RunContext).
         observability.trace_run_end(ctx.run_id, outcome, state.get("answer", ""))
         return {"ended": True}
 
@@ -829,7 +690,7 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
     graph.add_node("it_support", node_it_support)
     graph.add_node("hr_policy", node_hr_policy)
     graph.add_node("action", node_action)
-    graph.add_node("password_reset", node_password_reset)
+    graph.add_node("password_help", node_password_help)
     graph.add_node("leave_request", node_leave_request)
     graph.add_node("payslip", node_payslip)
     graph.add_node("confirm_resolution", node_confirm_resolution)
@@ -841,14 +702,14 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
     graph.add_conditional_edges("guard", lambda s: "blocked_reply" if s.get("guard_blocked") else "supervisor")
     graph.add_edge("blocked_reply", "feedback")
     def _after_supervisor(s: AgentState) -> str:
-        if s.get("wants_password_reset"):
-            return "password_reset"
+        if s.get("wants_password_help"):
+            return "password_help"
         if s.get("wants_leave"):
             return "leave_request"
         if s.get("wants_payslip"):
             return "payslip"
         # A vague "I have an issue with my laptop" goes to the knowledge agent to be clarified,
-        # even if the supervisor read it as a request for Atlas: there's nothing to DO yet.
+        # even if the supervisor read it as a request for the Task Action Agent: there's nothing to DO yet.
         if s.get("route") in ("IT", "HR") and s.get("needs_action") and not _is_vague(s):
             return "action"
         return {"IT": "it_support", "HR": "hr_policy"}.get(s.get("route"), "other_reply")
@@ -871,28 +732,21 @@ def build_graph(ctx: RunContext, checkpointer: AsyncPostgresSaver):
     graph.add_conditional_edges("it_support", _after_knowledge)
     graph.add_conditional_edges("hr_policy", _after_knowledge)
     def _after_action(s: AgentState) -> str:
-        if s.get("wants_password_reset"):
-            return "password_reset"
+        if s.get("wants_password_help"):
+            return "password_help"
         if s.get("wants_leave"):
             return "leave_request"
         if s.get("wants_payslip"):
             return "payslip"
         if s.get("action_fallback"):
             return "hr_policy" if s.get("route") == "HR" else "it_support"
-        # A completed request (leave sent to HR, password reset, access approved) needs no
+        # A completed request (leave sent to HR, access approved) needs no
         # "did this solve your problem?" question; only a failed/declined one does.
         return "confirm_resolution" if s.get("unresolved") else "feedback"
 
     graph.add_conditional_edges("action", _after_action)
 
-    def _after_password_reset(s: AgentState) -> str:
-        if s.get("reset_blocked"):
-            return "ticketing"  # 3 wrong codes: straight to Tess
-        if s.get("unresolved"):
-            return "offer_ticket"  # the code email couldn't be sent
-        return "feedback"
-
-    graph.add_conditional_edges("password_reset", _after_password_reset)
+    graph.add_conditional_edges("password_help", lambda s: "ticketing" if s.get("password_account") else "feedback")
     graph.add_edge("leave_request", "feedback")
     graph.add_edge("payslip", "feedback")
     graph.add_conditional_edges("confirm_resolution", lambda s: "offer_ticket" if s.get("unresolved") else "feedback")
@@ -916,7 +770,7 @@ async def _settle_or_pause(run_id: str, queue: asyncio.Queue, graph, config: dic
         update_run(run_id, status="awaiting_approval")
         return  # queue stays open/registered for resume_after_approval()
 
-    if next_node in ("confirm_resolution", "offer_ticket", "password_reset", "leave_request"):
+    if next_node in ("confirm_resolution", "offer_ticket", "password_help", "leave_request"):
         update_run(run_id, status="awaiting_user_confirmation")
         drop_queue(run_id)
         await queue.put(None)
@@ -1017,7 +871,6 @@ async def resume_after_user_reply(run_id: str, user_reply: str, queue: "asyncio.
         if not (await graph.aget_state(config)).next:
             # Nothing saved to continue (a run that paused before saved chats existed). Say so
             # plainly instead of leaving the chat hanging.
-            pw_reset.cancel_open_for_run(run_id)
             update_run(run_id, status="resolved", outcome="moved_on")
             await sink.emit_error("That step timed out because the assistant was restarted. Please ask your question again.")
             drop_queue(run_id)

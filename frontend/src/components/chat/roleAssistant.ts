@@ -4,9 +4,8 @@
  * the job the person is actually doing. Starter questions are matched to real knowledge-base
  * articles (backend/app/seed/generators/knowledge.py) so none of them dead-end. */
 import {
-  Baby, Banknote, BookOpen, CalendarDays, CalendarPlus, ClipboardList, FileSearch,
-  HeartPulse, KeyRound, Laptop, LifeBuoy, Lock, Receipt, Repeat, ShieldCheck,
-  Stethoscope, Wifi, Wrench, type LucideIcon,
+  CalendarPlus, HeartPulse, KeyRound, Laptop, LifeBuoy, Lock, ShieldCheck,
+  Wifi, Wrench, type LucideIcon,
 } from "lucide-react";
 
 import type { Role } from "../../api/types";
@@ -65,31 +64,13 @@ export const ROLE_ASSISTANT: Record<Role, RoleAssistantConfig> = {
     label: "IT Support view",
     color: "var(--role-it-support)",
     icon: Wrench,
-    subtitle: "Your own questions: leave, pay, policies and anything you need from HR.",
+    subtitle: "Your own questions, and help solving the IT tickets you work on.",
     banner:
-      "This is for your own questions, like any employee. It can check your leave, apply for leave and answer policy questions. If it can't help, it raises a ticket for HR or an admin. For something private, use Talk to HR.",
-    intro: "What do you need for yourself today?",
+      "Ask about your own needs, like any employee: leave, pay, policies, passwords. Working on a ticket? Mention its number (like TCK-1008) or describe the employee's problem, and it helps you solve it from the company guides and tickets your team already solved.",
+    intro: "Ask about your own needs, or a ticket you're working on.",
+    // No starter questions, like HR and admin (operator: they didn't look professional).
     layout: "groups",
-    groups: [
-      {
-        title: "Leave",
-        icon: CalendarDays,
-        items: [
-          { q: "How many leave days do I have left?", icon: CalendarDays },
-          { q: "I'd like to take 2 days of annual leave next week", icon: CalendarPlus },
-          { q: "How much annual leave can be carried forward?", icon: Repeat },
-        ],
-      },
-      {
-        title: "Pay and policies",
-        icon: BookOpen,
-        items: [
-          { q: "When are the pay dates this month?", icon: Banknote },
-          { q: "What's the work from home policy?", icon: Laptop },
-          { q: "How do I claim travel expenses?", icon: Receipt },
-        ],
-      },
-    ],
+    groups: [],
     showApprovalsCard: false,
     showRoutingChain: false,
   },
@@ -99,29 +80,12 @@ export const ROLE_ASSISTANT: Record<Role, RoleAssistantConfig> = {
     icon: HeartPulse,
     subtitle: "Look up policies and employee leave, and answer HR questions quickly.",
     banner:
-      "As HR you can ask about a named employee's leave or personal records. Requests for many people's private data at once are still blocked.",
-    intro: "Look up a policy or an employee's records.",
+      "As HR you can ask about a named employee's leave or personal records. Requests for many people's private data at once are still blocked. Working on a ticket? Mention its number (like TCK-1008) or describe the employee's problem, and it helps you solve it from the company guides and tickets your team already solved.",
+    intro: "Ask about a policy, an employee's leave or records, or a ticket you're working on.",
+    // No starter questions: HR knows what to ask (operator: the sample questions looked
+    // unprofessional). The side panel already shows leave requests waiting and who's away.
     layout: "groups",
-    groups: [
-      {
-        title: "Policies",
-        icon: BookOpen,
-        items: [
-          { q: "What's the parental leave policy?", icon: Baby },
-          { q: "How is parental leave pay calculated?", icon: Banknote },
-          { q: "Does sick or casual leave carry forward too?", icon: Repeat },
-          { q: "What's the policy on extended sick leave?", icon: Stethoscope },
-        ],
-      },
-      {
-        title: "Employee records",
-        icon: FileSearch,
-        items: [
-          { q: "What is Priya's leave balance?", icon: CalendarDays },
-          { q: "How does an employee change their salary bank account?", icon: Banknote },
-        ],
-      },
-    ],
+    groups: [],
     showApprovalsCard: false,
     showRoutingChain: false,
   },
@@ -131,7 +95,7 @@ export const ROLE_ASSISTANT: Record<Role, RoleAssistantConfig> = {
     icon: ShieldCheck,
     subtitle: "Test the assistant end to end and watch every AI agent work in real time.",
     banner:
-      "Admin view: the panel on the right shows each agent's live status and every step it takes. Answers also show the full chain of agents that handled them.",
+      "Admin view: the panel on the right shows each agent's live status and every step it takes. Answers also show the full chain of agents that handled them. Working on a ticket? Mention its number (like TCK-1008) or describe the employee's problem, and it helps you solve it from the company guides and tickets your team already solved.",
     intro: "Ask a question below and watch each agent work in the panel on the right.",
     layout: "groups",
     groups: [],

@@ -4,7 +4,7 @@ demo set that is easy to read on every page, for presenting the product:
   People   Emma Employee (the main demo employee), Priya Sharma, Aiden Ramirez,
            Ivan IT (IT support), Hannah HR (HR), Alex Admin (admin). Password Demo@1234.
   History  ~27 conversations over the last two weeks, each a real-looking chat that the agents
-           handled: answers from the guides, leave and access requests, a password reset, a
+           handled: answers from the guides, leave and access requests, a
            privacy block, and tickets when the AI couldn't help. Each has its agent steps,
            rating and (for knowledge answers) its reinforcement-learning decision.
   Tickets  8 IT (one per situation IT support handles) + 3 HR, each linked to the chat it came from.
@@ -40,7 +40,7 @@ CAST = {
 
 # Everything that belongs to people or activity; all of it is rebuilt below.
 ACTIVITY_TABLES = [
-    "password_resets", "company_accounts", "leave_drafts", "bandit_rewards", "bandit_decisions", "feedback", "agent_events", "messages", "ticket_consults",
+    "sign_in_codes", "password_help_requests", "leave_drafts", "bandit_rewards", "bandit_decisions", "feedback", "agent_events", "messages", "ticket_consults",
     "ticket_attachments", "ticket_cc", "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
     "leave_requests", "hr_case_messages", "hr_cases", "notifications", "audit_log", "payslips", "leave_balances",
     "login_attempts",  # so nobody stays locked out of sign-in after a reset
@@ -66,7 +66,7 @@ def _h(who, ago, kind, route, question, answer, guide=None, rating=None, **extra
 
 _h("aiden", (12, 3), "chat", "OTHER", "Hi, what can you help me with?",
    "Hi Aiden! I can answer IT and HR questions from the company guides, check your leave, apply for leave, "
-   "reset your password or request access to a system. If I can't fix something, I'll raise a ticket for a person.",
+   "help when you forget a password or request access to a system. If I can't fix something, I'll raise a ticket for a person.",
    rating=5)
 _h("emma", (13, 5), "answer", "IT", "My laptop won't connect to the VPN, error 619",
    "Error 619 usually means the VPN connection was blocked before it finished.\n\n1. Disconnect, wait 30 seconds and "
@@ -83,9 +83,6 @@ _h("priya", (10, 4), "action", "IT", "I need read access to Power BI for the mon
    "notification here and an email when they decide.", rating=5, tool="request_access",
    access={"system": "Power BI", "level": "read", "status": "approved", "comment": "Approved for month-end reporting.",
            "decided_after_h": 3, "why": "I need read access to Power BI for the month-end reports"})
-_h("emma", (9, 7), "action", "IT", "I forgot my password, please reset it",
-   "Code confirmed, thanks. Your password has been reset. Your temporary password was shown here once: it works for "
-   "15 minutes, and you'll choose your own new password when you sign in.", rating=4, tool="reset_password")
 _h("aiden", (9, 2), "action", "IT", "I need admin access to the AWS Console to check server logs",
    "Your request for AWS Console access is waiting on an admin (Alex Admin) to approve it. You'll get a notification "
    "here and an email when they decide.", rating=3, tool="request_access",
@@ -174,18 +171,11 @@ _h("priya", (0, 0.4), "escalate", "IT", "Outlook stopped syncing new emails sinc
    "arrive, IT needs to check your mailbox.", guide="Outlook not syncing new emails", rating=2,
    ticket={"category": "IT", "priority": "high", "state": "open", "assignee": "ivan"})
 
-AGENT_NAME = {"IT": ("it_support", "Iris"), "HR": ("hr_policy", "Hana")}
+AGENT_NAME = {"IT": ("it_support", "The IT Support Agent"), "HR": ("hr_policy", "The HR Support Agent")}
 TOOL_CAPTION = {
-    "reset_password": "Atlas is resetting the password.",
-    "apply_leave": "Atlas is submitting the leave request.",
-    "request_access": "Atlas is requesting access and needs an admin's approval.",
+    "apply_leave": "The Task Action Agent is submitting the leave request.",
+    "request_access": "The Task Action Agent is requesting access and needs an admin's approval.",
 }
-
-
-def _personal_email(work_email: str) -> str:
-    """Made-up personal address for a demo person (where a reset code goes when the forgotten
-    password is their work email's). With EMAIL_REDIRECT_ALL_TO set, it lands in the demo inbox."""
-    return f"{work_email.split('@')[0]}.home@example.com"
 
 
 def _ensure_cast(conn) -> dict[str, dict]:
@@ -201,17 +191,17 @@ def _ensure_cast(conn) -> dict[str, dict]:
                 # Also puts the demo password back (a live password reset may have changed it).
                 text("""UPDATE users SET email = :e, name = :n, role = :r, department = :d, title = :t,
                         is_active = true, manager_id = NULL, avatar_seed = :a, password_hash = :pw,
-                        must_change_password = false, temp_password_expires_at = NULL, personal_email = :pe
+                        must_change_password = false, temp_password_expires_at = NULL
                         WHERE id = :id"""),
                 {**{"e": p["email"], "n": p["name"], "r": p["role"], "d": p["department"], "t": p["title"]},
-                 "a": p["email"].split("@")[0], "id": uid, "pw": pw, "pe": _personal_email(p["email"])},
+                 "a": p["email"].split("@")[0], "id": uid, "pw": pw},
             )
         else:
             uid = str(conn.execute(
-                text("""INSERT INTO users (name, email, password_hash, role, department, title, avatar_seed, personal_email)
-                        VALUES (:n, :e, :pw, :r, :d, :t, :a, :pe) RETURNING id"""),
+                text("""INSERT INTO users (name, email, password_hash, role, department, title, avatar_seed)
+                        VALUES (:n, :e, :pw, :r, :d, :t, :a) RETURNING id"""),
                 {"n": p["name"], "e": p["email"], "pw": pw, "r": p["role"], "d": p["department"], "t": p["title"],
-                 "a": p["email"].split("@")[0], "pe": _personal_email(p["email"])},
+                 "a": p["email"].split("@")[0]},
             ).scalar_one())
         people[key] = {"id": uid, **p}
     return people
@@ -303,15 +293,15 @@ def reset_demo() -> dict:
 
             # Every message passes the privacy guard, then the router.
             if kind == "blocked":
-                ev("guard", "completed", "privacy_check", "Gus blocked it: that's another person's private pay data.", 14,
+                ev("guard", "completed", "privacy_check", "The Privacy Agent blocked it: that's another person's private pay data.", 14,
                    detail={"blocked": True, "reason": "another employee's payslip"})
             else:
-                ev("guard", "completed", "privacy_check", "Gus checked the message: nothing private or unsafe.", 12,
+                ev("guard", "completed", "privacy_check", "The Privacy Agent checked the message: nothing private or unsafe.", 12,
                    detail={"blocked": False})
-                target = {"IT": "Iris (IT)", "HR": "Hana (HR)"}.get(route, "Sage")
+                target = {"IT": "the IT Support Agent", "HR": "the HR Support Agent"}.get(route, "the Front Desk Agent")
                 if kind == "action":
-                    target = "Atlas, to do it"
-                ev("supervisor", "completed", "route", f"Sage read the message and sent it to {target}.", 420,
+                    target = "the Task Action Agent to do it"
+                ev("supervisor", "completed", "route", f"The Front Desk Agent read the message and sent it to {target}.", 420,
                    settings.GROQ_SUPERVISOR_MODEL, 140, 25,
                    {"route": route, "confidence": 0.9, "intent": "request" if kind == "action" else "question"})
 
@@ -328,9 +318,9 @@ def reset_demo() -> dict:
             elif kind == "action":
                 ev("action", "tool_call", item["tool"], TOOL_CAPTION[item["tool"]], 650, settings.GROQ_ACTION_MODEL, 300, 60,
                    {"tool": item["tool"]})
-                ev("action", "completed", item["tool"], f"Atlas finished: {item['tool'].replace('_', ' ')} completed.", 90)
+                ev("action", "completed", item["tool"], f"The Task Action Agent finished: {item['tool'].replace('_', ' ')} completed.", 90)
             elif kind == "chat":
-                ev("supervisor", "completed", "answer", "Sage answered directly.", 300, settings.GROQ_SUPERVISOR_MODEL, 200, 70)
+                ev("supervisor", "completed", "answer", "The Front Desk Agent answered directly.", 300, settings.GROQ_SUPERVISOR_MODEL, 200, 70)
 
             # Conversation as the person saw it.
             answer = item["answer"]
@@ -347,10 +337,10 @@ def reset_demo() -> dict:
                          ("assistant", f"Thanks for letting me know. I've created ticket **{ticket_number}** and **{assignee['name']}** "
                                        f"from the {team} team will take it from here. You can follow it on the Tickets page.", route)]
                 ev("ticketing", "completed", "create_ticket",
-                   f"Tess created {ticket_number} and gave it to {assignee['name']}.", 160,
+                   f"The Ticket Agent created {ticket_number} and gave it to {assignee['name']}.", 160,
                    detail={"ticket_number": ticket_number, "assignee": assignee["name"]})
             if kind != "blocked":
-                ev("feedback", "started", None, "Finn is waiting to hear how that went.", 5)
+                ev("feedback", "started", None, "The Feedback Agent is waiting to hear how that went.", 5)
 
             outcome = {"escalate": "escalated", "blocked": "blocked"}.get(kind, "resolved")
             tin = sum(e[6] for e in events)
@@ -412,9 +402,6 @@ def reset_demo() -> dict:
             # What the conversation created.
             if kind == "blocked":
                 audit(item["who"], "guard_blocked", "message", None, {"reason": "another employee's payslip"}, at)
-            elif kind == "action" and item["tool"] == "reset_password":
-                audit(item["who"], "reset_password", "user", who["id"],
-                      {"via": "email_code", "must_change_at_next_login": True}, at)
             elif kind == "action" and item["tool"] == "apply_leave":
                 lv = item["leave"]
                 start = (now + timedelta(days=lv["start_in_days"])).date()
@@ -453,7 +440,8 @@ def reset_demo() -> dict:
                             VALUES (:u, :s, :l, :j, :st, :a, :at)"""),
                     {"u": who["id"], "s": ac["system"], "l": ac["level"], "j": ac["why"], "st": ac["status"], "a": aid, "at": at},
                 )
-                audit(item["who"], "request_access", "approval", aid, {"system": ac["system"], "access_level": ac["level"]}, at)
+                audit(item["who"], "request_access", "approval", aid,
+                      {"system": ac["system"], "access_level": ac["level"], "justification": ac["why"]}, at)
                 if decided_at:
                     audit("alex", f"approval_{ac['status']}", "approval", aid, {"comment": ac.get("comment")}, decided_at)
                     if ac["status"] == "approved":
@@ -526,7 +514,7 @@ def _ticket(conn, item, who, people, run_id, number, at, sources, notify, now) -
              "at": created + timedelta(minutes=minutes)},
         )
 
-    ev("tess", "created", "Ticket created automatically by Tess with the full conversation context.", 0)
+    ev("tess", "created", "Ticket created automatically by the Ticket Agent with the full conversation context.", 0)
     ev("tess", "assigned", f"Assigned to {staff['name']} ({team}).", 0)
     if status != "open":
         ev(staff["name"], "assigned", f"{staff['name']} took this ticket.", 15, staff["id"])

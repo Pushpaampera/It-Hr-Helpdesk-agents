@@ -1,10 +1,10 @@
-"""Mock IT system API: password reset, account unlock, access requests (which create a pending
-approval addressed to an admin, see app/routers/approvals.py).
+"""Mock IT system API: a temporary HelpDesk password, account unlock, access requests (which
+create a pending approval addressed to an admin, see app/routers/approvals.py).
 
-A password reset is real: it replaces the person's password with a temporary one that works for
+A temporary password is real: it replaces the person's HelpDesk password with one that works for
 TEMP_PASSWORD_MINUTES and must be changed at the next sign-in (app/routers/auth.py enforces both).
-It is only ever called after the person proved it's them (the emailed code, see
-app/agents/password_reset.py) or by IT support working a ticket."""
+Only IT support issues one, from a "can't sign in" ticket, after checking it's really the person.
+Other passwords (Outlook, Teams, Windows, Git...) are reset by IT in those systems' own tools."""
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -33,36 +33,20 @@ def generate_temporary_password() -> str:
             return "-".join("".join(chars[i:i + 4]) for i in range(0, 12, 4))
 
 
-def issue_temporary_password(user_id: str, actor_id: str, via: str, detail: dict | None = None,
-                             system: str = "windows") -> dict:
-    """Replaces the password of one of the person's company accounts (see
-    app/mock_apis/company_accounts.py) with a new temporary one. Returns the plain password (to be
-    shown once, never stored) and when it stops working. `via` is 'email_code' (the person
-    verified themselves in the assistant) or 'it_support' (IT support, from a ticket or the
-    Password Resets page). 'windows' is the company sign-in, which is also the HelpDesk sign-in."""
-    from app.mock_apis import company_accounts
-
-    if system not in company_accounts.SYSTEMS:
-        raise ValueError(f"Unknown account: {system}")
+def issue_temporary_password(user_id: str, actor_id: str, via: str, detail: dict | None = None) -> dict:
+    """Replaces the person's HelpDesk password with a new temporary one. Returns the plain password
+    (to be shown once, never stored) and when it stops working. `via` is 'it_support' (IT support,
+    from a "can't sign in" ticket, after checking it's really them)."""
     password = generate_temporary_password()
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=TEMP_PASSWORD_MINUTES)
-    params = {"h": hash_password(password), "exp": expires_at, "id": user_id}
-    if system == "windows":
-        sql = """UPDATE users SET password_hash = :h, must_change_password = true,
-                 temp_password_expires_at = :exp WHERE id = :id"""
-    else:
-        company_accounts.ensure_accounts(user_id)
-        sql = """UPDATE company_accounts SET password_hash = :h, must_change_password = true,
-                 temp_password_expires_at = :exp, password_changed_at = now()
-                 WHERE user_id = :id AND system = :system"""
-        params["system"] = system
     with get_engine().begin() as conn:
-        conn.execute(text(sql), params)
+        conn.execute(text("""UPDATE users SET password_hash = :h, must_change_password = true,
+                             temp_password_expires_at = :exp WHERE id = :id"""),
+                     {"h": hash_password(password), "exp": expires_at, "id": user_id})
     log_action(actor_id, "reset_password", "user", user_id,
-               {"via": via, "account": company_accounts.label(system),
-                "temporary_password_expires_at": expires_at.isoformat(),
+               {"via": via, "account": "HelpDesk", "temporary_password_expires_at": expires_at.isoformat(),
                 "must_change_at_next_login": True, **(detail or {})})
-    return {"success": True, "temporary_password": password, "expires_at": expires_at, "system": system}
+    return {"success": True, "temporary_password": password, "expires_at": expires_at}
 
 
 def unlock_account(user_id: str) -> dict:
@@ -96,5 +80,6 @@ def request_access(user_id: str, system: str, access_level: str, justification: 
             {"uid": user_id, "system": system, "level": access_level, "justification": justification,
              "approval_id": approval_id},
         )
-    log_action(user_id, "request_access", "approval", approval_id, {"system": system, "access_level": access_level})
+    log_action(user_id, "request_access", "approval", approval_id,
+               {"system": system, "access_level": access_level, "justification": justification})
     return {"success": True, "approval_id": approval_id, "approver_id": str(approver["id"]), "approver_name": approver["name"]}

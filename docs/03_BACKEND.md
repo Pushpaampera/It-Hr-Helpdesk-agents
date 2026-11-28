@@ -47,8 +47,8 @@ below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
 - `app/agents/events.py` — SSE event builder (`build_caption`, `EventSink`), replay
   (`load_events_for_run`), live-queue registry for pause/resume streaming.
 - `app/agents/guard.py`, `supervisor.py`, `knowledge_agent.py`, `it_support.py`, `hr_policy.py`,
-  `action.py`, `ticketing.py`, `feedback.py` — the 7 agents (Gus, Sage, Iris, Hana, Atlas, Tess,
-  Finn). See `docs/phases/PHASE_03.md` for what each one does. Two fixes since: `supervisor.py`'s
+  `action.py`, `ticketing.py`, `feedback.py` — the 7 agents (the Privacy Agent, the Front Desk Agent, the IT Support Agent, the HR Support Agent, the Task Action Agent, the Ticket Agent,
+  the Feedback Agent). See `docs/phases/PHASE_03.md` for what each one does. Two fixes since: `supervisor.py`'s
   `IT_KEYWORDS` grew `computer`/`desktop`/`hardware` (2026-11-04); `knowledge_agent.py`'s
   unresolved-answer branch now shows the actual closest-matching retrieved content (honestly
   flagged uncertain) instead of discarding it for a generic "not confident" message — see
@@ -87,8 +87,11 @@ below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
   case and see their own (`/mine`); only HR can list and update all cases (not admin).
 - `app/routers/notifications.py` — `/api/notifications`: the bell, read/read-all, email
   preferences.
-- `app/routers/it_accounts.py` — `/api/it/accounts`: the Password Resets page (IT support /
-  admin): list people and account states, issue a temporary password, record a personal email.
+- `app/routers/forgot_password.py` (2026-11-27) — `/api/auth/forgot-password`: "Forgot password?"
+  on the sign-in page, no sign-in needed. A code to the work email, the code + a new password, or
+  "can't open my email" → an IT ticket. Same reply whatever the email; work runs in the background;
+  limits per email / computer; wrong codes count as failed sign-ins (`login_guard.py`). (The old
+  Password Resets page, `it_accounts.py`, was removed.)
 - `app/routers/reports.py` (2026-11-23) — `/api/reports`: the Reports page. Read-only figures
   over `tickets`, `agent_runs` (incl. `cost_usd`), `feedback` and `leave_requests`; CSV and Excel
   (openpyxl) exports. HR/admin only; the `report_scope` dependency forces HR to `team=hr` (403
@@ -98,7 +101,7 @@ below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
   module docstring and `docs/06_DECISIONS.md`.
 - Agents added since Phase 3 (`app/agents/`): `clarify.py` (clarifying questions for vague
   messages), `spelling.py` (typo fixes before routing), `leave_request.py` (step-by-step leave),
-  `password_reset.py` (company account password help), `payslip.py` (own payslip in chat),
+  `password_help.py` (a forgotten password → an IT ticket), `payslip.py` (own payslip in chat),
   `hr_confidential.py`, `general_chat.py`.
 - `app/routers/hr_insights.py` (Phase 10) — `GET /api/hr/overview`,
   `GET`/`PATCH /api/hr/leave-requests` — company-wide headcount/leave posture and the real
@@ -122,17 +125,18 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/health` | public | — | `{status, service, mock_mode, database, pgvector}` |
 | GET | `/metrics` | public (Prometheus) | — | text exposition format |
 | POST | `/api/auth/login` | public; throttled (`app/login_guard.py`) | `{email, password}` | `{access_token, token_type, user}`; 401 wrong email or password (same answer and timing either way); 429 + `Retry-After` after too many failures for the account (5 / 15 min) or the computer (20 / 15 min) |
-| POST | `/api/auth/logout` | any | — | `{success}` |
 | GET | `/api/auth/me` | any | — | `{id, name, email, role, department, title, manager_id}` |
-| POST | `/api/chat/stream` | any | `{message, conversation_id?}` | SSE event stream (`docs/01_ARCHITECTURE.md`) |
+| POST | `/api/staff-assistant/ask` | it_support, hr, admin | `{question, auto?, conversation_id?, follow_up?, ticket_id?, dept? (admin, no ticket), history?: [{q, a}] (max 6)}` | With `auto` (the chat page): `{route: "own"}` when the message is about the person themselves (nothing saved; the page then uses `/api/chat/stream`), else work help: `{route: "work", answer (Markdown, labelled steps with quotes), sources [{label, kind: guide\|solved_ticket, title, id}], grounded, found, dropped, used, model, dept, ticket}`, saved to the chat (`routed_to` `STAFF_IT`/`STAFF_HR`). A ticket (attached or a `TCK-…` number in the message) is used only if they can manage it; otherwise a polite refusal. Answers only from guides, same-problem solved tickets, the ticket and the person's records; audited as `ticket_ai_help` / `staff_assistant_used` without the question |
+| POST | `/api/auth/logout` | any | — | `{success}`; records `signed_out` in the audit log (the token itself is dropped by the browser). `POST /api/auth/login` records `signed_in` / `sign_in_failed` (with the reason and IP) |
+| POST | `/api/chat/stream` | any | `{message, conversation_id?}` | SSE event stream (`docs/01_ARCHITECTURE.md`). `conversation_id` must be the caller's own existing chat, else 404 "This chat is no longer available…". The person's message and the assistant's final answer / questions back are saved to the chat (a temporary password never is: the final event's internal `history_answer` is saved instead and stripped before sending). |
 | GET | `/api/runs/{id}/events` | own run, or hr/admin, or it_support for runs linked to a ticket they can see | — | `{run_id, status, events}` |
 | GET | `/api/approvals` | own (as approver), admin sees all (admin decides access requests) | `?status=&scope=mine` (`mine` = addressed to me) | list of approvals, each with `attempt`, `resubmitted_from`, `previous_reason`, `previous_payload` |
 | GET | `/api/approvals/mine` | anyone (own) | — | my access requests: status, `approver_name`, `comment` (reason), `attempt`, `resubmitted`, `can_resubmit` |
 | POST | `/api/approvals/{id}/resubmit` | the requester, on a rejected access request not resent yet, under 3 attempts | `{justification (10-1000 chars), access_level? (read/write/admin)}` | my requests; a new pending approval linked by `resubmitted_from`, to the same admin if active; bell to the approver |
 | POST | `/api/approvals/{id}/decide` | must be the approval's `approver_id`, or admin | `{decision, comment?}` | `{approval_id, status}` |
 | POST | `/api/feedback` | own run, or admin | `{run_id, rating, resolved, comment?}` | `{reward, updated_bandit}` |
-| POST | `/api/conversations` | any | `{title?}` | created conversation row |
-| GET | `/api/conversations` | own | — | list of own conversations |
+| POST | `/api/conversations` | any | `{title?}` | created conversation row; then removes the caller's chats beyond the 10 most recent (never one still waiting on something; runs are kept) |
+| GET | `/api/conversations` | own | — | own chats, most recently active first, max 10: `id, title, status, created_at, last_activity_at, last_message, last_reply, message_count, has_ticket, work_help` |
 | GET | `/api/conversations/{id}` | own, or hr/admin | — | `{conversation, messages}` |
 | GET | `/api/tickets` | employee: own; it_support: IT/General + assigned + own; hr: HR + assigned + own; admin: all | `?status=&category=&scope=` (`mine`/`own`/`unassigned`/`asked`/`overdue`) | list of tickets |
 | GET | `/api/tickets/{id}` | same visibility as the list | — | `{ticket, events}`; each event lists its `attachments` (name, type, size, `can_remove`; never the contents) |
@@ -166,15 +170,20 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/hr/leave-requests` | hr/admin | `?status=` | list of leave requests |
 | PATCH | `/api/hr/leave-requests/{id}/decide` | hr/admin | `{decision}` | `{id, status}` — approving increments the matching `leave_balances.used_days` |
 | GET | `/api/agents/runs` | admin | `?limit=` | recent `agent_runs` across every user, with requester name |
-| GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` | real `audit_log` rows, most recent first (the admin Overview's latest few) |
-| GET | `/api/admin/audit-log/paged` | admin | `?page=&action=&actor_id=` | `{items, total, page, page_size: 25}`, newest first: the Audit Log page |
+| GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` (max 100) | newest entries (the admin Overview's latest few), same shape as below |
+| GET | `/api/admin/audit-log/paged` | admin | `?page=&category=&q=&period=today\|7d\|30d\|90d\|all&action=&actor_id=` | `{items, total, page, page_size: 25}`, newest first. Each item: `id, ts, actor_id, actor_name, actor_role, actor_email, action, category, category_label, target_type, target_id, target_label, text, note, tone, where, why, changes [{field, before, after}], changes_missing, facts [[label, value]], ip` (`text` is the plain sentence from `app/audit_text.py`; a blocked message's words and ticket note text are never included). No filters = the whole log |
+| GET | `/api/admin/audit-log/new` | admin | `?since=<iso>&category=&q=&period=` | `{count}` of matching entries after `since`: the page's 15-second live check |
+| GET | `/api/admin/audit-log/categories` | admin | — | `[{key, label}]` areas for the filter |
 | GET | `/api/admin/users` | admin | `?q=&role=&state=active\|deactivated\|all` | `{people: [...], departments}`; each person has `first_sign_in_pending` (still on a temporary password) |
-| POST | `/api/admin/users` | admin | `{name, email, role, department, title?, personal_email?}` | `{person, temporary_password, expires_at}` (201): password shown once, works 7 days, must be changed at first sign-in; standard leave balances created; 409 email taken |
-| PATCH | `/api/admin/users/{id}` | admin (not your own role) | any of `{name, email, role, department, title, personal_email}` | `{person, released}`; a role change puts open tickets / HR cases the new role can't work back in the queue |
+| POST | `/api/admin/users` | admin | `{name, email, role, department, title?}` | `{person, temporary_password, expires_at}` (201): password shown once, works 7 days, must be changed at first sign-in; standard leave balances created; 409 email taken |
+| PATCH | `/api/admin/users/{id}` | admin (not your own role) | any of `{name, email, role, department, title}` | `{person, released}`; a role change puts open tickets / HR cases the new role can't work back in the queue |
 | POST | `/api/admin/users/{id}/deactivate` | admin (not yourself; never the last active admin) | — | `{person, released}`: signed out at once, open tickets and HR cases back in the team queue |
 | POST | `/api/admin/users/{id}/reactivate` | admin | — | `{person}` |
 | GET | `/api/admin/audit-log/actions` | admin | — | distinct `action` values seen so far |
 | POST | `/api/auth/change-password` | any (also the limited session after a temporary password) | `{current_password, new_password}` | new full `{access_token, token_type, user}` |
+| POST | `/api/auth/forgot-password` | anyone (no sign-in) | `{email}` | `{message}`: always the same; if the email has an active account, a 6-digit code (10 min, once) goes to that work email in the background. 400 for something that isn't an email; 429 after 3 per email / 20 per computer in 15 min |
+| POST | `/api/auth/forgot-password/reset` | anyone (no sign-in) | `{email, code, new_password}` | `{success}`; sets the HelpDesk password (normal rules), clears the sign-in lockout, bell + email to the person. 400 "That code isn't right, or it has expired" for any wrong / old / used code (counts as a failed sign-in; 5 wrong tries end the code) |
+| POST | `/api/auth/forgot-password/it-help` | anyone (no sign-in) | `{email}` | `{message}`: always the same; for an active account with no such ticket open, a high-priority IT ticket (`helpdesk_password`) and a bell + email to the person. 429 after 2 per email in 15 min |
 | POST | `/api/approvals/{id}/undo` | the approver or admin, within 5 s of deciding | — | approval back to pending |
 | POST | `/api/hr/leave-requests/{id}/undo` | hr/admin, within the undo window | — | leave request back to pending |
 | GET | `/api/tickets/staff` | it_support/hr/admin | — | staff people a ticket can be assigned to |
@@ -191,10 +200,7 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | DELETE | `/api/tickets/{id}/attachments/{attachment_id}` | the person who added it, or admin | — | ticket; the file is deleted and the history gets an `attachment_removed` line |
 | POST | `/api/tickets/{id}/consult` | it_support/hr on their team's ticket | `{target_role: "admin", question}` | asks an admin; the employee doesn't see it |
 | POST | `/api/tickets/{id}/consults/{cid}/answer` | admin | `{answer}` | answer added as an internal note |
-| POST | `/api/tickets/{id}/temporary-password` | it_support/admin, on password tickets | `{system?}` (defaults to the ticket's account) | temporary password, shown once, never stored on the ticket |
-| GET | `/api/it/accounts` | it_support/admin | search | people + each company account's state |
-| POST | `/api/it/accounts/{user_id}/temporary-password` | it_support/admin (not for themselves) | `{system, identity_confirmed, note?}` | temporary password, shown once |
-| PUT | `/api/it/accounts/{user_id}/personal-email` | it_support/admin | `{personal_email}` (null clears it) | saved |
+| POST | `/api/tickets/{id}/temporary-password` | it_support/admin on the team's "can't sign in" ticket (`context.kind = helpdesk_password`, from the sign-in page); not your own | — | `{temporary_password, expires_at, ticket}`: a temporary HelpDesk password (15 min, must be changed at sign-in), shown once, never stored on the ticket. 400 on other tickets (other passwords are reset in their own systems) |
 | GET | `/api/hr-cases/contact` | any | — | HR contact details |
 | POST | `/api/hr-cases` | any | `{category, subject, description, people_involved?, incident_date?, urgency, anonymous, preferred_contact…}` | new case `HR-NNNN` (safety always urgent) |
 | GET | `/api/hr-cases/mine` | any | — | own cases |
@@ -218,15 +224,15 @@ directly in the request body. Phase 4 retrofitted all three onto the real JWT de
 fields in favor of the authenticated identity.
 
 ## Agent prompts (verbatim system prompts, Phase 3)
-- **Sage** (`app/agents/supervisor.py::SYSTEM_PROMPT`): routing classifier instructions, strict
+- **the Front Desk Agent** (`app/agents/supervisor.py::SYSTEM_PROMPT`): routing classifier instructions, strict
   JSON output `{route, confidence, needs_action, intent}`, IT vs. HR vs. OTHER routing guide.
-- **Iris** (`app/agents/it_support.py::SYSTEM_PROMPT`) / **Hana**
+- **the IT Support Agent** (`app/agents/it_support.py::SYSTEM_PROMPT`) / **the HR Support Agent**
   (`app/agents/hr_policy.py::SYSTEM_PROMPT`): "answer using only the knowledge base excerpts
   provided", numbered steps where relevant, under 150 words, never invent unsupported info. The
   user prompt (built in `app/agents/knowledge_agent.py::answer_from_knowledge`) is the question
   plus the top 3 retrieved chunks, separated by `---`.
-- **Atlas** (`app/agents/action.py::SYSTEM_PROMPT`): "call exactly one tool", resolve relative
+- **the Task Action Agent** (`app/agents/action.py::SYSTEM_PROMPT`): "call exactly one tool", resolve relative
   dates, always explain that `request_access` needs an admin's approval. Tool schemas: `TOOLS` in
   the same file.
-- **Gus** and **Tess** have no LLM prompts (rules-based / template-based respectively).
-- **Finn** has no LLM prompt (pure computation: `compute_reward` + LinUCB update).
+- **the Privacy Agent** and **the Ticket Agent** have no LLM prompts (rules-based / template-based respectively).
+- **the Feedback Agent** has no LLM prompt (pure computation: `compute_reward` + LinUCB update).

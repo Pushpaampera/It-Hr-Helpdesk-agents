@@ -1,7 +1,9 @@
 # HANDOFF.md — what the project is right now
 
-**Last updated: 2026-11-27** (paused chats that survive a restart, CC on tickets, resubmitting rejected access requests and a working "Stop animations", not yet committed; files on tickets, ticket deadlines and page-by-page lists committed in `078fd9e`; see
-`docs/07_CHANGELOG.md`. Everything before that is committed, up to `078fd9e`).
+**Last updated: 2026-11-27** (work help for staff in Ask the Assistant, Audit Log rebuilt and recent chats, not yet committed. Audit Log:
+plain sentences, sign-ins and ticket actions recorded, filters, live. Recent chats: named chats,
+both sides saved, the last 10 kept, Overview rows open them. Everything before that is committed, up to `82e0176`; see
+`docs/07_CHANGELOG.md`).
 
 This file is the **current-state snapshot**: what exists today, who can do what, how to run it.
 It is rewritten, not appended to, whenever something it describes changes.
@@ -14,7 +16,7 @@ If this file and the code disagree, the code wins: fix this file.
 ## What the project is
 **Ampera HelpDesk**: an IT/HR helpdesk run by a team of cooperating AI agents, built as a live
 demo for a non-technical HR audience. Employees ask questions in a chat; agents answer from the
-company's help articles, carry out tasks (leave, password resets, payslips, access requests), and
+company's help articles, carry out tasks (leave, payslips, access requests, an IT ticket for a forgotten password), and
 raise tickets for people when the AI can't solve something.
 - **Backend**: FastAPI (Python) + LangGraph agents + PostgreSQL with pgvector (search by meaning
   over the help articles). AI models: Groq and Gemini, each falling back to the other.
@@ -28,9 +30,9 @@ There is **no manager role** any more (replaced by IT support on 2026-11-19, mig
 | Role | Sidebar pages | What they do |
 |------|---------------|--------------|
 | employee | Overview, Ask the Assistant, Tickets, My requests, Talk to HR | Ask questions, request leave / access / payslips / password help, follow their tickets, raise private HR cases |
-| it_support | Overview, Ask the Assistant, Tickets, My requests, Password Resets, Company Policies, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; add / update / remove IT policies; also use the assistant for their own needs |
+| it_support | Overview, Ask the Assistant, Tickets, My requests, Company Policies, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; add / update / remove IT policies; also use the assistant for their own needs |
 | hr | Overview, Ask the Assistant, Tickets, My requests, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), add / update / remove HR policies, HR-only reports + CSV/Excel |
-| admin | Overview, Ask the Assistant, Tickets, My requests, Password Resets, People, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Add / edit / deactivate people, decide access requests, answer IT/HR questions on tickets, manage IT and HR policies, watch agents live, run evaluations, reports for every team, see costs and the audit log |
+| admin | Overview, Ask the Assistant, Tickets, My requests, People, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Add / edit / deactivate people, decide access requests, answer IT/HR questions on tickets, manage IT and HR policies, watch agents live, run evaluations, reports for every team, see costs and the audit log |
 
 Source of truth: `frontend/src/layouts/navItems.ts` (sidebar) and `backend/app/deps.py` +
 each router's `require_roles(...)` (real enforcement).
@@ -52,31 +54,67 @@ Demo data is small and hand-written (`backend/app/seed/generators/demo_data.py`)
 ## The agents (`backend/app/agents/`)
 | Agent | Name shown | Job |
 |-------|-----------|-----|
-| `guard.py` | Gus, Privacy Guardian | Blocks requests for other people's private data (rules, no AI) |
-| `supervisor.py` | Sage, Request Router | Decides where a message goes (IT, HR, task, or other) |
-| `it_support.py` | Iris, IT Specialist | Answers IT questions from the help articles, with sources |
-| `hr_policy.py` | Hana, HR Policy Expert | Answers HR questions from the help articles, with sources |
-| `action.py` (+ `leave_request.py`, `password_reset.py`, `payslip.py`) | Atlas, Task Doer | Carries out tasks: step-by-step leave requests, password resets with emailed codes, showing your payslip, access requests |
-| `ticketing.py` | Tess, Case Handler | Creates a ticket when the answer didn't help and the person says yes |
-| `feedback.py` | Finn, Quality Keeper | Records ratings and updates the strategy learner (bandit) |
+| `guard.py` | Privacy Agent | Blocks requests for other people's private data (rules, no AI) |
+| `supervisor.py` | Front Desk Agent | Decides where a message goes (IT, HR, task, or other) |
+| `it_support.py` | IT Support Agent | Answers IT questions from the help articles, with sources |
+| `hr_policy.py` | HR Support Agent | Answers HR questions from the help articles, with sources |
+| `action.py` (+ `leave_request.py`, `password_help.py`, `payslip.py`) | Task Action Agent | Carries out tasks: step-by-step leave requests, an IT ticket for a forgotten password, showing your payslip, access requests |
+| `ticketing.py` | Ticket Agent | Creates a ticket when the answer didn't help and the person says yes |
+| `feedback.py` | Feedback Agent | Records ratings and updates the strategy learner (bandit) |
 
 Helpers: `clarify.py` (asks a clarifying question with one-click options when a question is too
 vague), `spelling.py` (fixes typos like "pasword" before routing), `llm.py` (all AI calls, retries,
 provider fallback, mock mode). The flow chart wiring them together is `graph.py`.
 
-**Chat flow**: Gus → Sage → specialist → "Did this solve your problem?" → if No, offer a ticket →
-if Yes, Tess creates it → Finn. Leave, password and payslip requests are recognised by word
-checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed without a "yes".
+**Chat flow**: The Privacy Agent → the Front Desk Agent → specialist → "Did this solve your problem?" → if No, offer a ticket →
+if Yes, the Ticket Agent creates it → the Feedback Agent. Leave, password and payslip requests are recognised by word
+checks (not AI guesses) and go straight to the Task Action Agent. Nothing is sent or changed without a "yes".
 
 ## Main features (details and dates in `docs/07_CHANGELOG.md`)
+- **Work help for staff, inside Ask the Assistant** (IT support, HR, admin; no separate page;
+  `agents/staff_assistant.py`, `POST /api/staff-assistant/ask`): the same chat decides by itself.
+  A ticket number ("help me with TCK-1008"), a chat opened from a ticket ("Ask the Assistant how
+  to solve this ticket" on the ticket), someone else's problem ("an employee says…", "she keeps
+  getting…") or a follow-up to a work answer gets second-level help; anything about themselves
+  ("my VPN…", "my leave") goes to the normal assistant exactly as for employees. Work answers come
+  from the IT Support Agent / the HR Support Agent and use ONLY the company guides (read in full), past tickets solved
+  for the same problem, the ticket (what was already tried) and the person's records that role
+  can see (IT: accounts, resets, access; HR: leave, payslips; never HR cases). Never the internet
+  or the model's own knowledge: nothing relevant means the model isn't asked; every AI step needs
+  an exact quote checked word for word by the server, or it's dropped. Saved in the chat like any
+  answer; the audit log records the use, not the question. Employees never reach it.
+  **Recent chats for staff**: the IT, HR and admin Overviews end with "Your recent chats" (newest
+  6 of the 10 kept, "Ticket help" tag); a chat about a ticket reopens with the ticket attached.
+- **Understanding messy wording (every role)**: typos and chat short forms are fixed before
+  anything reads the message (only non-English words, only towards company words:
+  `agents/spelling.py`). A message the router can't place is predicted by meaning
+  (`agents/understand.py`): answered (≥ 0.40), "Did you mean…?" with guide titles (0.30–0.40), or,
+  only below that, the polite "outside Ampera's IT or HR help" reply, in mock and real-AI mode alike
+  (the assistant never answers general-knowledge questions).
+- **Everyday conversation (every role)**: greetings (with typos), thanks, ok, compliments, sorry,
+  laughter, "are you there?", "I need help", feelings and "who made you" get warm, personal replies
+  (`general_chat.small_talk_kind`); a greeting with an outside question is greeted back, then
+  politely declined. No outside facts are ever given.
 - **Ask the Assistant**: live agent activity panel driven by real backend events (SSE), answers
   in Markdown with only the sources actually used, voice input and read-aloud, welcome screen and
   side panel that differ by role, clarifying questions for vague messages, typo forgiveness.
-- **Leave**: Atlas asks only for what's missing (type, dates, reason), shows a summary, sends to
+  **Chats**: named after the first question; both sides saved;
+  each person keeps their **10 most recent** (starting an 11th removes the oldest, by last
+  activity; AI run records, costs, reports and tickets stay; a chat still waiting on something is
+  kept). The employee Overview's "Recent activity" opens a chat (`/app/assistant?c=<id>`) or a
+  ticket; "New chat" starts fresh. Nobody can write into another person's chat.
+- **Leave**: The Task Action Agent asks only for what's missing (type, dates, reason), shows a summary, sends to
   HR on "yes"; HR approves on the HR Dashboard; the employee gets a notification/email.
-- **Password help**: for Windows/VPN, Email, Payroll portal, HR portal. 6-digit code by email,
-  temporary password, forced change at next sign-in (`/change-password`). 3 wrong codes → blocked
-  and a high-priority IT ticket. IT support / admin can reset from the Password Resets page.
+- **Password help** (2026-11-27, migration 0022):
+  - **In the chat**: "I forgot my Outlook / Teams / VPN / GitHub / payroll password" raises a
+    high-priority IT ticket (the Task Action Agent asks which password if it isn't said). IT resets it in that
+    system's own tools; nothing is reset in the chat.
+  - **HelpDesk password**: **Forgot password?** on the sign-in page (`/forgot-password`) emails a
+    6-digit code to the **work** email (10 min, once), and the new password is set there.
+    - "Can't open your email? Ask IT support" raises a ticket; after confirming who it is, IT uses
+      **Issue temporary password** on it (15 min, forced change at sign-in, `/change-password`).
+    - Replies never reveal whether an account exists, with limits per email / computer.
+  - No personal emails, and no Password Resets page (both removed).
 - **Payslips**: "show my payslip for October" shows gross, deductions and net pay (own only).
 - **Tickets**: role-scoped lists, take / reply / ask an admin / resolve, internal notes.
   **Files**: up to 5 per message (10 MB each; pictures, PDF, Word .docx, Excel .xlsx,
@@ -97,7 +135,7 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
   it goes to the same admin and shows the earlier reason). Approvals has "Waiting for me".
 - **Talk to HR / Private Cases**: confidential channel; only HR can read cases.
 - **Notifications + email**: bell in the app; plain emails for important events (leave and
-  access decisions, reset codes). Email is off when `SMTP_HOST` is empty.
+  access decisions, sign-in reset codes). Email is off when `SMTP_HOST` is empty.
 - **Accessibility**: one browser-wide setting (text size, high contrast, easy-to-read font, extra
   spacing, stop animations), Light / Dark / Match my device. Dark is black/grey/white only.
   "Stop animations" stops CSS and framer-motion animations alike (`uiStore.ts` sets
@@ -123,6 +161,14 @@ checks (not AI guesses) and go straight to Atlas. Nothing is sent or changed wit
   overwrites a policy changed here.
 - **Admin tools**: Control Room (live agent feed), Reinforcement Lab, Evaluation (70 golden
   questions), Costs, Audit Log.
+- **Audit Log** (admin, `/app/audit-log`): who did what, and when, as plain sentences
+  (`backend/app/audit_text.py`). Records sign-ins, failed sign-ins (with the reason) and
+  sign-outs with the IP address; every ticket action (never what people wrote); leave, payslip
+  views, access requests and decisions, password resets, people and policy changes. Not private HR cases.
+  Search by name / ticket, Area, Period (default last 7 days), Details per entry (Who · What
+  with before → after · When · Where · Why), live every
+  15 s on page 1 ("New" rows). Each entry keeps who did it as they were then (a DB trigger fills
+  in name, role, area and what it affected), so renaming or removing someone never changes it.
 - **Removed on purpose**: the manager role, the Team page and `/api/team` (2026-11-20), the 3D
   robots and agent desks (the only 3D left is `frontend/src/three/HeroOrbit.tsx` on the landing
   page; the operator rejected the robot scene, don't bring it back).
@@ -151,11 +197,35 @@ npx tsc -b --noEmit && npm run build
   Tests always use mock mode and never send real email.
 - **`--noconftest` skips that reset, but also the mock-mode / no-email setup**: run it as
   `SMTP_HOST= LLM_MOCK_MODE=true poetry run pytest --noconftest ...`. Not every file cleans up
-  after itself without the reset: `test_password_reset.py` and `test_agents_graph.py` leave test
-  chats behind and change demo company accounts / password hashes; `test_ticket_visibility.py`
+  after itself without the reset: `test_agents_graph.py` leaves test chats behind (its password
+  test cleans up; `test_password_help.py` uses throwaway people); the older ticket tests
+  (`test_ticket_attachments/deadlines/cc`, `test_paging`) leave audit-log rows for their test
+  tickets (ticket actions are audited since 0021); `test_ticket_visibility.py`
   leaves one failed sign-in row (`mark.manager@…`) in `login_attempts`; `test_auth_api.py`'s
   simulator test adds ~120 runs with feedback and changes `bandit_state`. The other ticket, people,
-  policies, reports, attachment, deadline, paging, paused-chat, CC and resubmit files clean up after themselves.
+  policies, reports, attachment, deadline, paging, paused-chat, CC, resubmit and recent-chats files clean up after themselves.
+  (`test_recent_chats.py` uses a throwaway user, so it never trims the demo accounts' chats.)
+- **Audit entries**: write them with `mock_apis.log_action` (own transaction) or `record_audit`
+  (inside the caller's transaction, like ticket history). Don't fill `actor_name` / `category` /
+  `target_label` yourself: migration 0021's trigger does. A new action needs a sentence in
+  `app/audit_text.py` (unknown ones still show, as "Action name: target"), and an area in the SQL
+  function `audit_category` if it isn't covered by a prefix. Never put what someone wrote in
+  `detail`. `reset-demo` empties the audit log (it's an activity table). With `--noconftest`,
+  every test that signs in leaves `signed_in` entries with `ip = 'testclient'`: remove them with
+  `DELETE FROM audit_log WHERE ip = 'testclient'`.
+- **Every role is kept to its own sidebar pages** (`RequireAuth.tsx`, since 2026-11-27; it was IT
+  support only): a typed address for another role's page goes back to the Overview.
+- **Tests and demo chats**: with `--noconftest` (no demo reset), any test or browser check that
+  starts a chat AS A DEMO PERSON (e.g. `test_leave_request.py` as Emma) applies the 10-chat rule
+  and removes their oldest demo chat. Use throwaway users, or run the full suite (it resets the
+  demo afterwards).
+- **Starting a chat trims that person's chats to 10** (`routers/conversations.py`,
+  `KEEP_CHATS`). Removing a chat only removes it and its messages: `agent_runs.conversation_id`
+  is `ON DELETE SET NULL` (migration 0020). Never change that back to CASCADE: Costs, Reports,
+  Analytics, tickets, approvals and feedback all hang off the runs.
+- **`uvicorn --reload` can get stuck after a backend file changes while a chat stream is open**
+  (it waits for the stream to close and new requests queue). Press Ctrl+C in the backend terminal
+  and start it again.
   `test_leave_request.py::test_asks_type_then_dates_then_reason_and_hr_can_decide` fails in any
   week where "next Monday" overlaps Emma's demo leave (29–30 Nov 2026): a date problem in the
   test, not the app.

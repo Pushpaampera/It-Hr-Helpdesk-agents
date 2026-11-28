@@ -2,7 +2,7 @@ import { motion } from "framer-motion";
 import { ArrowLeft, LogIn } from "lucide-react";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import AccessibilityPanel from "../components/AccessibilityPanel";
 import SkipLink from "../components/SkipLink";
@@ -26,7 +26,8 @@ const DEMO_ACCOUNTS: { email: string; role: Role; label: string }[] = [
 ];
 const DEMO_PASSWORD = "Demo@1234";
 
-type LocationState = { from?: { pathname: string } } | null;
+// `email`: back from "Forgot password?" with the email already typed there.
+type LocationState = { from?: { pathname: string }; email?: string } | null;
 
 export default function Login() {
   const navigate = useNavigate();
@@ -34,7 +35,7 @@ export default function Login() {
   const reduceMotion = useUIStore((s) => s.reduceMotion);
   const { login, isLoading, error, isAuthenticated } = useAuthStore();
 
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState((location.state as LocationState)?.email ?? "");
   const [password, setPassword] = useState("");
 
   const destination = (location.state as LocationState)?.from?.pathname || "/app";
@@ -87,6 +88,11 @@ export default function Login() {
           onChange={(e) => setPassword(e.target.value)}
           required
         />
+        <Link to="/forgot-password" state={{ email: email.trim() }}
+          style={{ alignSelf: "flex-start", fontSize: "0.875rem", fontWeight: 600, color: "var(--accent-primary)",
+            padding: "var(--space-1) 0", marginTop: "calc(-1 * var(--space-2))" }}>
+          Forgot password?
+        </Link>
         {error && (
           <p style={{ color: "var(--danger)", fontSize: "0.875rem", fontWeight: 600 }} role="alert">
             {error}

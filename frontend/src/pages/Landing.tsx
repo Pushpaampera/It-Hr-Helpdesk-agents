@@ -38,25 +38,25 @@ const HeroOrbit = lazy(() => import("../three/HeroOrbit"));
 // Mirrors backend/app/agents/events.py's FRIENDLY_NAMES/AGENT_JOBS — the 7 helpers a person
 // actually meets (the shared retrieval module isn't one of them).
 const TEAM: { slug: AgentKey; job: string }[] = [
-  { slug: "guard", job: "Privacy Guardian — checks every message for private data first" },
-  { slug: "supervisor", job: "Request Router — sends your question to the right specialist" },
-  { slug: "it_support", job: "IT Specialist — fixes laptop, network and software problems" },
-  { slug: "hr_policy", job: "HR Policy Expert — answers leave, benefits and policy questions" },
-  { slug: "action", job: "Task Doer — resets passwords, applies for leave, requests access" },
-  { slug: "ticketing", job: "Case Handler — opens a ticket when a person needs to step in" },
-  { slug: "feedback", job: "Quality Keeper — learns from your ratings to improve answers" },
+  { slug: "guard", job: "Checks every message for private data first" },
+  { slug: "supervisor", job: "Sends your question to the right specialist" },
+  { slug: "it_support", job: "Fixes laptop, network and software problems" },
+  { slug: "hr_policy", job: "Answers leave, benefits and policy questions" },
+  { slug: "action", job: "Applies for leave, requests access, raises a ticket for a forgotten password" },
+  { slug: "ticketing", job: "Opens a ticket when a person needs to step in" },
+  { slug: "feedback", job: "Learns from your ratings to improve answers" },
 ];
 
 const STEPS = [
   { icon: MessageCircle, title: "Ask in your own words", body: "Type a question — a VPN error, your leave balance, a policy. No forms and no ticket category to pick." },
-  { icon: Workflow, title: "It goes to the right AI agent", body: "Sage, the routing agent, decides whether it is an IT or an HR question and passes it to the specialist agent for that." },
-  { icon: CheckCircle2, title: "Get an answer or an action", body: "Answers come from Ampera's own policies and guides, with the source shown. It can also reset a password or apply for leave, with an admin or HR approving where needed." },
+  { icon: Workflow, title: "It goes to the right AI agent", body: "The Front Desk Agent decides whether it is an IT or an HR question and passes it to the specialist agent for that." },
+  { icon: CheckCircle2, title: "Get an answer or an action", body: "Answers come from Ampera's own policies and guides, with the source shown. It can also apply for leave or request access, with an admin or HR approving where needed." },
   { icon: TrendingUp, title: "Gets better over time", body: "Your thumbs up or down on each answer helps it choose better answers next time." },
 ];
 
 const CAPABILITIES = [
   { icon: BookOpen, title: "Answers you can trust", body: "Every IT and HR answer comes from your own knowledge base and shows where it came from." },
-  { icon: KeyRound, title: "It can do things, not just chat", body: "Reset a password, apply for leave or request access — done directly, with an admin approving system access." },
+  { icon: KeyRound, title: "It can do things, not just chat", body: "Apply for leave or request access, done directly, with an admin approving system access. Forgot a password? It raises the IT ticket for you." },
   { icon: ShieldCheck, title: "Private by design", body: "Every message is checked for sensitive data before any specialist sees it." },
   { icon: Ticket, title: "A person steps in when needed", body: "If the assistant cannot solve something, a ticket is opened with the full details attached." },
   { icon: Workflow, title: "See what is happening", body: "A side panel lists each step as it happens, so nothing is hidden." },
@@ -72,14 +72,14 @@ const STATS = [
 
 // About: what the product is, for a visitor who hasn't signed in.
 const AUDIENCES = [
-  { icon: Users, title: "Employees", body: "Get answers about laptops, accounts, leave and policies at any time, reset a password safely, apply for leave, and follow their tickets." },
+  { icon: Users, title: "Employees", body: "Get answers about laptops, accounts, leave and policies at any time, get help with a forgotten password, apply for leave, and follow their tickets." },
   { icon: Briefcase, title: "HR team", body: "Approve or reject leave in one place, see who is on leave today, and handle private matters confidentially." },
   { icon: Headset, title: "IT support", body: "Receive only the issues the assistant could not solve, with the full conversation attached, and reset passwords after checking identity." },
   { icon: ClipboardCheck, title: "Administrators", body: "Approve system access, and review answer quality, running costs and a complete audit log." },
 ];
 
 const TRUST = [
-  { icon: UserCheck, title: "Verified", body: "Password resets need a code sent to the person's own email." },
+  { icon: UserCheck, title: "Verified", body: "A forgotten HelpDesk password is reset with a code sent to the person's work email." },
   { icon: LockKeyhole, title: "Private", body: "Personal and confidential matters never go to other staff." },
   { icon: ScrollText, title: "Accountable", body: "Every action is recorded in an audit log." },
   { icon: ShieldCheck, title: "People decide", body: "Leave and system access are always approved by HR or an admin." },
@@ -385,27 +385,6 @@ export default function Landing() {
               );
             })}
           </ul>
-        </section>
-
-        <section aria-labelledby="cta-heading" style={{ ...SECTION, paddingTop: 0 }}>
-          <Reveal>
-            <div
-              data-on-navy=""
-              style={{
-                background: "var(--banner-bg)", color: "var(--banner-text)", borderRadius: "var(--radius-lg)",
-                padding: "var(--space-7) clamp(20px, 4vw, 64px)",
-                display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-5)", flexWrap: "wrap",
-              }}
-            >
-              <div>
-                <h2 id="cta-heading" style={{ fontSize: "1.75rem", color: "var(--banner-text)", marginBottom: "var(--space-2)" }}>Ready to try it?</h2>
-                <p style={{ color: "var(--banner-text-muted)" }}>Sign in with one of the demo accounts and ask it something.</p>
-              </div>
-              <Button variant="primary" onClick={() => navigate("/login")} style={{ ...PILL, minHeight: 50, padding: "0 var(--space-6)", fontSize: "1rem" }}>
-                Sign in <ArrowRight size={18} aria-hidden="true" />
-              </Button>
-            </div>
-          </Reveal>
         </section>
       </main>
 

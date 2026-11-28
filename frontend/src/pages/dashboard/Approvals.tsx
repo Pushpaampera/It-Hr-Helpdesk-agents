@@ -1,5 +1,5 @@
 /** Approvals page (admin). Decides the real `access_request` approvals employees raise
- * through the AI Assistant (Phase 9's Atlas agent) — this gives that pause/
+ * through the AI Assistant (Phase 9's the Task Action Agent agent) — this gives that pause/
  * resume flow a real UI instead of the direct-API calls Phase 9 verified it with. Deciding
  * resumes the paused agent run server-side (app/agents/graph.py::resume_after_approval). */
 import { motion } from "framer-motion";
@@ -134,8 +134,8 @@ export default function Approvals() {
           {approvals.map((a) => (
             <motion.div key={a.id} variants={fadeUp}>
             <Panel className={hover.liftOnHover} style={{ padding: "var(--space-5)" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-4)" }}>
-                <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-4)", flexWrap: "wrap" }}>
+                <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", marginBottom: "var(--space-2)" }}>
                     <strong style={{ fontSize: "0.875rem" }}>{a.requester_name}</strong>
                     <Badge label={a.status} tone={statusTone(a.status)} />

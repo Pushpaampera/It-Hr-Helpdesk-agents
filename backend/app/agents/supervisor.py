@@ -1,4 +1,4 @@
-"""Sage, the Request Router. Groq llama-3.1-8b-instant, strict JSON output. Routes to OTHER
+"""The Front Desk Agent. Groq llama-3.1-8b-instant, strict JSON output. Routes to OTHER
 and asks a clarifying question if confidence is below 0.55."""
 import json
 import re
@@ -8,7 +8,7 @@ from app.config import get_settings
 
 settings = get_settings()
 
-SYSTEM_PROMPT = """You are Sage, a request routing classifier for an enterprise IT/HR helpdesk.
+SYSTEM_PROMPT = """You are the Front Desk Agent, a request routing classifier for an enterprise IT/HR helpdesk.
 Given an employee's message, decide which specialist should handle it.
 
 Respond with ONLY a JSON object, no other text, in this exact shape:
@@ -37,12 +37,16 @@ IT_KEYWORDS = {
     "software", "sso", "login", "log in", "rdp", "remote desktop", "backup", "onedrive",
     "phishing", "virus", "error", "blue screen", "monitor", "docking", "keyboard", "account locked",
     "access", "unlock", "system", "computer", "desktop", "hardware",
+    # added 2026-11-27 for everyday wording ("my account is locked", "mailbox full", "dock")
+    "locked", "mailbox", "dock", "teams", "zoom", "internet", "network", "screen",
 }
 HR_KEYWORDS = {
     "leave", "payroll", "payslip", "pay slip", "salary", "tax", "benefits", "insurance",
     "travel", "reimbursement", "work from home", "onboarding", "performance review", "sick",
     "casual", "parental", "annual leave", "bonus", "compensation", "day off", "days off", "time off",
     "holiday", "vacation",
+    # added 2026-11-27
+    "maternity", "paternity", "expense", "claim", "overtime", "credited", "appraisal",
 }
 ACTION_VERBS = {"reset", "apply", "request", "unlock", "submit", "book", "cancel"}
 # Everyday ways of asking for time off ("I want a leave", "I need 2 days off", "can I take sick

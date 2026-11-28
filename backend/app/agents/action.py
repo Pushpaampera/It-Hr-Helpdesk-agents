@@ -1,4 +1,4 @@
-"""Atlas, the Task Doer. Groq gpt-oss-20b with tool calling. request_access pauses the graph
+"""The Task Action Agent. Groq gpt-oss-20b with tool calling. request_access pauses the graph
 (via a LangGraph NodeInterrupt) pending an admin's approval."""
 import asyncio
 import re
@@ -12,7 +12,7 @@ from app.mock_apis import hr_system, it_system
 
 settings = get_settings()
 
-SYSTEM_PROMPT = """You are Atlas, a careful IT/HR operations assistant. Given an employee's
+SYSTEM_PROMPT = """You are the Task Action Agent, a careful IT/HR operations assistant. Given an employee's
 request, call exactly one tool that fulfills it. Only call request_access if the employee is
 asking for access to a system; it always requires an admin's approval, so explain that in your
 reasoning. Never fabricate dates — if a date is relative ("next week"), resolve it to an actual
@@ -21,12 +21,13 @@ date based on today."""
 TOOLS = [
     {"type": "function", "function": {
         "name": "reset_password",
-        "description": "Starts a reset of the employee's own password for one company account (they verify with a "
-                       "code sent to their email).",
+        "description": "The employee forgot one of their own passwords: IT support resets it, from a ticket "
+                       "the assistant raises. Nothing is reset here.",
         "parameters": {"type": "object", "properties": {
-            "system": {"type": "string", "enum": ["email", "windows", "payroll", "hr_portal"],
-                       "description": "email = Outlook; windows = Windows/VPN/company sign-in; payroll = Payroll "
-                                      "portal; hr_portal = HR portal. Leave out if the employee didn't say."},
+            "system": {"type": "string", "enum": ["microsoft", "windows", "git", "payroll", "hr_portal", "helpdesk", "other"],
+                       "description": "microsoft = Outlook / Teams / Microsoft 365; windows = Windows / VPN login; "
+                                      "git = GitHub; payroll = Payroll portal; hr_portal = HR portal; helpdesk = this "
+                                      "HelpDesk; other = anything else. Leave out if the employee didn't say."},
         }, "required": []},
     }},
     {"type": "function", "function": {
@@ -179,8 +180,8 @@ async def decide_and_execute(query: str, user_id: str, run_id: str) -> dict:
     args = tool_call.get("arguments", {})
 
     if name == "reset_password":
-        # Never reset here: the graph sends this to the explained, email-verified flow
-        # (app/agents/password_reset.py), which asks first and checks a code.
+        # Never reset here: the graph sends this to password help (app/agents/password_help.py),
+        # which raises an IT ticket.
         return {**base, "tool": name, "args": args, "result": None, "paused": False, "message": ""}
 
     if name == "unlock_account":

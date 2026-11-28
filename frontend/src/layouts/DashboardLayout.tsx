@@ -20,7 +20,7 @@ import { NAV_ITEMS } from "./navItems";
 const ROLE_LABELS: Record<string, string> = { employee: "Employee", it_support: "IT Support", hr: "HR", admin: "Admin" };
 
 export default function DashboardLayout() {
-  const { user, logout } = useAuthStore();
+  const { user, signOut } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -54,7 +54,7 @@ export default function DashboardLayout() {
   if (!user) return null;
 
   function handleLogout() {
-    logout();
+    signOut();
     navigate("/");
   }
 

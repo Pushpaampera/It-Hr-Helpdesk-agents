@@ -14,28 +14,29 @@ from app import observability
 from app.db import get_engine
 
 FRIENDLY_NAMES = {
-    "guard": "Gus",
-    "supervisor": "Sage",
-    "it_support": "Iris",
-    "hr_policy": "Hana",
-    "action": "Atlas",
-    "ticketing": "Tess",
-    "feedback": "Finn",
+    "guard": "Privacy Agent",
+    "supervisor": "Front Desk Agent",
+    "it_support": "IT Support Agent",
+    "hr_policy": "HR Support Agent",
+    "action": "Task Action Agent",
+    "ticketing": "Ticket Agent",
+    "feedback": "Feedback Agent",
 }
 
 AGENT_JOBS = {
-    "guard": "the Privacy Guardian",
-    "supervisor": "the Request Router",
-    "it_support": "the IT Specialist",
-    "hr_policy": "the HR Policy Expert",
-    "action": "the Task Doer",
-    "ticketing": "the Case Handler",
-    "feedback": "the Quality Keeper",
+    "guard": "protects private data",
+    "supervisor": "routes your question",
+    "it_support": "answers IT questions",
+    "hr_policy": "answers HR questions",
+    "action": "carries out requests",
+    "ticketing": "raises tickets",
+    "feedback": "learns from ratings",
 }
 
 
 def _name(agent: str) -> str:
-    return FRIENDLY_NAMES.get(agent, agent.title())
+    """For the start of a caption: "The Front Desk Agent is reading…"."""
+    return f"The {FRIENDLY_NAMES[agent]}" if agent in FRIENDLY_NAMES else agent.title()
 
 
 # ---- caption templates: pure functions of (agent, status, action, detail) -> plain English ----
@@ -58,7 +59,7 @@ def build_caption(agent: str, status: str, action: str | None, detail: dict | No
             route = detail.get("route")
             if route == "OTHER":
                 return f"{name} wasn't sure who should help, so is asking a quick clarifying question."
-            friendly = {"IT": "Iris, the IT Specialist", "HR": "Hana, the HR Policy Expert"}.get(route, route)
+            friendly = {"IT": "the IT Support Agent", "HR": "the HR Support Agent"}.get(route, route)
             conf = detail.get("confidence")
             conf_txt = f" ({int(conf * 100)}% confident)" if isinstance(conf, (int, float)) else ""
             return f"{name} routed this to {friendly}{conf_txt}."
@@ -77,8 +78,7 @@ def build_caption(agent: str, status: str, action: str | None, detail: dict | No
     if agent == "action":
         tool = detail.get("tool")
         tool_captions = {
-            "reset_password": f"{name} is resetting the password.",
-            "password_reset": f"{name} is getting ready to reset your password.",
+            "password_help": f"{name} is asking IT support to reset your password.",
             "unlock_account": f"{name} is unlocking the account.",
             "apply_leave": f"{name} is submitting the leave request.",
             "get_leave_balance": f"{name} is looking up the leave balance.",
@@ -104,7 +104,7 @@ def build_caption(agent: str, status: str, action: str | None, detail: dict | No
         if status == "completed":
             return f"{name} logged your feedback and is learning from it."
 
-    return f"{name}, {AGENT_JOBS.get(agent, '')} — {status}."
+    return f"{name} ({AGENT_JOBS.get(agent, '')}): {status}."
 
 
 _LIVE_QUEUES: dict[str, "asyncio.Queue"] = {}
@@ -192,7 +192,7 @@ class EventSink:
         event = {
             "run_id": self.run_id, "seq": self.seq, "type": "approval_required", "approval_id": approval_id,
             "approver_name": approver_name, "system": system,
-            "caption": f"Atlas paused this request — it needs {approver_name}'s approval to access {system}.",
+            "caption": f"The Task Action Agent paused this request — it needs {approver_name}'s approval to access {system}.",
             "ts": self._ts(),
         }
         await self._publish(event)
@@ -201,7 +201,7 @@ class EventSink:
     async def emit_confirmation_required(self, prompt: str, gate: str, sources: list[dict] | None = None,
                                           agent: str | None = None, caption: str | None = None,
                                           options: list[str] | None = None) -> dict:
-        """`agent` names who is asking (e.g. "action" for Atlas's password-reset steps) so the chat
+        """`agent` names who is asking (e.g. "action" for the Task Action Agent's password-reset steps) so the chat
         shows that helper on the message; None leaves it to the route."""
         self.seq += 1
         event = {
@@ -230,8 +230,8 @@ class EventSink:
             "route": route, "resolved": resolved, "ticket_number": ticket_number, "ts": self._ts(),
         }
         if agent:
-            # Who wrote this answer when it isn't the route's specialist (Atlas for a password
-            # reset, Tess when a blocked reset became a ticket).
+            # Who wrote this answer when it isn't the route's specialist (The Task Action Agent for password
+            # help, the Ticket Agent when it became a ticket).
             event["agent"] = agent
         if suggestions:
             # One-click replies for a clarifying question ("what's happening with your laptop?").

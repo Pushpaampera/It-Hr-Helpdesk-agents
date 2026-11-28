@@ -1,0 +1,16 @@
+/* Work help for staff in Ask the Assistant (agents/staff_assistant.py): the quotes under each step.
+   Its own styles, so the employee chat's look never changes. */
+.answer p { margin: 0 0 var(--space-2) 0; }
+.answer p:last-child { margin-bottom: 0; }
+.answer ol, .answer ul { margin: 0 0 var(--space-2) 0; padding-left: 1.4em; }
+.answer li { margin-bottom: var(--space-2); }
+.answer strong { color: var(--text-primary); font-weight: 700; }
+/* The exact words a step is based on. */
+.answer blockquote {
+  margin: 4px 0 0;
+  padding: 2px 0 2px var(--space-3);
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+.answer blockquote p { margin: 0; }

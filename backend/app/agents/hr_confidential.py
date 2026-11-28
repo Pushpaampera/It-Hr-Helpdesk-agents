@@ -36,7 +36,13 @@ class ConfidentialMatch:
 _RULES: list[tuple[str, bool, bool, list[re.Pattern]]] = [
     ("safety", True, True, [
         _P(r"\b(kill(ing)? myself|suicid\w*|end(ing)? (it all|my life)|take my (own )?life|"
-           r"hurt(ing)? myself|self[- ]harm\w*|don'?t want to (live|be alive)|no reason to live)\b"),
+           r"hurt(ing)? myself|self[- ]harm\w*|don'?t want to (live|be alive)|no reason to live|"
+           # softer wording (2026-11-27): about life itself, never "giving up on this printer"
+           r"(feel|feeling) like giving up|giving up on (life|everything)|"
+           # "I can't go on (anymore)" ending the sentence; never "I can't go on the VPN"
+           r"can'?t go on(?: anymore| like this| any longer)?(?=\s*(?:[.!?,]|$))|"
+           r"(feel|feeling|i'?m|i am) (so |completely |totally )?hopeless|no point (in )?(living|anything|going on)|"
+           r"want to disappear|better off without me)\b"),
     ]),
     ("safety", True, False, [
         _P(r"\b(threaten(ed|ing)? to (hurt|kill|beat|hit|attack)|(hit|slapped|punched|pushed|attacked|assaulted|grabbed) me|"
@@ -106,7 +112,7 @@ def detect(message: str) -> ConfidentialMatch | None:
         return None
     for category, urgent, crisis, patterns in _RULES:
         if any(p.search(text) for p in patterns):
-            # "Can I take leave for a personal matter?" is a leave-policy question for Hana, not
+            # "Can I take leave for a personal matter?" is a leave-policy question for the HR Support Agent, not
             # a private case — only wellbeing matches are softened this way, never complaints.
             if category == "personal_wellbeing" and _POLICY_QUESTION.search(text):
                 continue

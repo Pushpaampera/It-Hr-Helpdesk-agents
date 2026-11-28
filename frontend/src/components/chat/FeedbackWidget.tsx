@@ -34,7 +34,7 @@ export default function FeedbackWidget({ runId, resolved }: FeedbackWidgetProps)
   if (submitted) {
     return (
       <div role="status" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.875rem", fontWeight: 600, color: "var(--success)" }}>
-        <CheckCircle2 size={16} aria-hidden="true" /> Thanks — Finn is learning from that.
+        <CheckCircle2 size={16} aria-hidden="true" /> Thanks — the Feedback Agent is learning from that.
       </div>
     );
   }

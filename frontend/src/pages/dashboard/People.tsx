@@ -1,11 +1,10 @@
 /** People (admin only): add a person, edit their details and role, deactivate or reactivate them
  * (GET/POST/PATCH /api/admin/users, backend/app/routers/users.py). A new person's temporary
  * password is shown once and works for 7 days; they choose their own at first sign-in. Nobody is
- * ever deleted. Password resets stay on the Password Resets page ("Reset password" opens it on
- * this person). */
-import { KeyRound, Plus, Search, UserX, UserCheck } from "lucide-react";
+ * ever deleted. A forgotten password is reset by the person ("Forgot password?" on the sign-in
+ * page) or by IT support from a ticket, not here. */
+import { Plus, Search, UserX, UserCheck } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 
 import { apiGet, apiPost } from "../../api/client";
 import type { ManagedPerson, PeopleResponse, PersonChanged, PersonCreated, ReleasedWork, Role } from "../../api/types";
@@ -47,7 +46,6 @@ function releasedText(released: ReleasedWork): string {
 
 export default function People() {
   const me = useAuthStore((s) => s.user);
-  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [role, setRole] = useState<Role | "">("");
   const [state, setState] = useState<State>("active");
@@ -246,7 +244,7 @@ export default function People() {
               </div>
 
               <PersonForm
-                key={`${selectedPerson.id}-${selectedPerson.email}-${selectedPerson.role}-${selectedPerson.name}-${selectedPerson.department}-${selectedPerson.title}-${selectedPerson.personal_email}`}
+                key={`${selectedPerson.id}-${selectedPerson.email}-${selectedPerson.role}-${selectedPerson.name}-${selectedPerson.department}-${selectedPerson.title}`}
                 person={selectedPerson}
                 departments={data.departments}
                 isSelf={selectedPerson.id === me?.id}
@@ -259,12 +257,6 @@ export default function People() {
                 <p style={hintStyle}>This is your own account. You can't deactivate it.</p>
               ) : (
                 <div style={{ display: "flex", gap: "var(--space-3)", flexWrap: "wrap" }}>
-                  {selectedPerson.is_active && (
-                    <Button variant="ghost" onClick={() => navigate(`/app/password-resets?q=${encodeURIComponent(selectedPerson.email)}`)}
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <KeyRound size={16} aria-hidden="true" /> Reset password
-                    </Button>
-                  )}
                   {selectedPerson.is_active ? (
                     <Button variant="ghost" onClick={() => { setActionError(null); setToDeactivate(selectedPerson); }}
                       style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>

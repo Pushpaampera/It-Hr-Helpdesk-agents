@@ -1,5 +1,490 @@
 # 07 — Changelog
 
+### 2026-11-28 — Phones and tablets: action buttons no longer cut off
+- **Why**: the operator asked whether the app works on every screen. A sweep of every sidebar page
+  for all 4 roles plus the landing and sign-in pages, at 7 sizes (360, 390, 768, 1024, 1280, 1440,
+  1920 px wide; 224 combinations) found no sideways scrolling anywhere and the menu always
+  reachable. 8 combinations cut content off at the edge. The operator: "fix only what is necessary".
+- **Fixed** (buttons people need were unreachable): the row holding the details and the buttons
+  may now wrap, so on a narrow screen the buttons drop below the text. Wide screens are unchanged.
+  - `pages/dashboard/Approvals.tsx`: **Reject / Approve** were cut off on phones, so an admin
+    couldn't approve from a phone.
+  - `pages/dashboard/HrInsights.tsx`: a pending leave request's **Approve** was cut off on a small
+    phone.
+  - `pages/dashboard/Evaluation.tsx`: **Run evaluation** was cut off on a small phone and squeezed
+    the title.
+- **Left as is (minor, nothing blocked)**: a Control Room heading on phones; the HR Dashboard "% used"
+  column on a landscape tablet (46 px); the Reports "Overdue" column on a 1920 px screen (7 px).
+- **Checked**: the full sweep was run again: those 3 pages are clear at every size, and only the 4
+  minor ones remain. On a 390 px phone the Approve button is fully on screen. `tsc` was clean. The
+  check's sign-in entries were removed from the Audit Log.
+- **Not about layout**: other devices can't open the app yet because it only runs on this computer.
+  For Wi-Fi testing use `npm run dev -- --host`; anywhere needs hosting.
+
+### 2026-11-27 (night, last) — The AI agents get plain job names
+- **Why**: operator: people should understand who's helping them at a glance, in an everyday way.
+- **Names** (display only; the internal keys `guard`, `supervisor`, `it_support`, `hr_policy`,
+  `action`, `ticketing`, `feedback` are unchanged):
+  - Gus → **Privacy Agent**, Sage → **Front Desk Agent**, Iris → **IT Support Agent**,
+    Hana → **HR Support Agent**.
+  - Atlas → **Task Action Agent**, Tess → **Ticket Agent**, Finn → **Feedback Agent**.
+  - The operator's list said "IT support" / "HR support" and had no name for the ticket agent.
+    "IT Support Agent" / "HR Support Agent" keep them apart from the human IT support / HR teams,
+    and "Ticket Agent" follows the same pattern.
+- **Where**:
+  - Every caption, chat header, agent panel, side panel, Control Room, Costs labels, the landing
+    page ("Meet the AI agents" now shows short jobs, like "Checks every message for private data
+    first") and the AI prompts ("You are the Task Action Agent…").
+  - The old job titles (Privacy Guardian, Request Router…) are gone; headers show just the name.
+- **Stored text**: 770 step captions, 11 ticket notes and 5 evaluation answers were renamed in
+  the database (backup `backups/db-before-agent-rename.dump`). Not changed: the company guides
+  that say "request it through Atlas" (the operator decides).
+- **Checked**:
+  - 147 tests passed (password help, payslip, understanding, staff assistant, audit log, graph).
+  - `tsc -b` clean.
+  - Landing page: no old names, axe clean.
+  - The chat check waits for the backend: it was stuck reloading.
+
+### 2026-11-27 (night, last) — HR's Ask the Assistant: sample questions removed
+- The HR welcome no longer shows the "Policies" / "Employee records" sample-question cards
+  (operator: they didn't look professional). Like admin, HR now sees just "Hi Hannah!" and one line:
+  "Ask about a policy, an employee's leave or records, or a ticket you're working on." The side
+  panel (leave requests waiting, who's away) is unchanged. `components/chat/roleAssistant.ts`.
+- Same for **IT support** (the "Leave" / "Pay and policies" cards): "Hi Ivan!" and "Ask about your
+  own needs, or a ticket you're working on." Only the employee welcome still has sample questions.
+
+### 2026-11-27 (night, last) — Landing page: "Ready to try it?" card removed
+- The navy "Ready to try it?" sign-in card at the bottom of the landing page is gone (operator);
+  the page ends with "Meet the AI agents", and Sign in stays in the header.
+- Atlas's card no longer says it resets passwords: "applies for leave, requests access, raises a
+  ticket for a forgotten password".
+
+### 2026-11-27 (night, later) — Password help simplified: chat → IT ticket, sign-in page → code (migration 0022)
+- **Why**: operator: people have different passwords for everything (Outlook, Teams, Git…). If
+  they forget one, the assistant should raise a ticket to IT support. If they forget the HelpDesk
+  password, "Forgot password?" on the sign-in page sends a code. No personal emails. Remove the
+  Password Resets page and its code.
+- **Chat** (`agents/password_help.py`, replaces `password_reset.py`):
+  - "I forgot my Teams / Outlook / VPN / GitHub / payroll password" raises a **high-priority IT
+    ticket** straight away (Tess; kind `password_help`), with a note for IT to confirm who it is
+    first.
+  - If the message doesn't say which password, Atlas asks once, with buttons:
+    Microsoft 365 (Outlook, Teams), Windows / VPN login, Git (GitHub), Payroll portal, HR portal,
+    This HelpDesk, Something else, Cancel.
+  - A second request for the same password points to the ticket that's still open.
+  - "HelpDesk" points to Forgot password? on the sign-in page.
+  - Nothing is reset in the chat any more: no codes, no temporary passwords.
+- **Sign-in page** (`routers/forgot_password.py`, new page `/forgot-password`):
+  - **Code**: a 6-digit code goes to the **work email** only. It works 10 minutes, once. A new code
+    replaces the old one, and 5 wrong tries end it. Only a keyed hash is stored (`sign_in_codes`).
+  - **New password**: typed on the same page with the code (the normal password rules). It clears
+    the sign-in lockout, and the person gets a bell + email.
+  - **"Can't open your email? Ask IT support"**: raises a high-priority IT ticket (kind
+    `helpdesk_password`, noted "from the sign-in page"). IT confirms who it is, then uses
+    **Issue temporary password** on that ticket (HelpDesk password only).
+  - **Privacy and limits**:
+    - The same reply every time, so it never says whether an email has an account, and the work
+      happens in the background.
+    - 3 codes / 2 IT requests per email and 20 per computer every 15 minutes
+      (`password_help_requests`).
+    - A wrong code counts as a failed sign-in (the existing lockout).
+- **Removed**:
+  - Pages and code: the Password Resets page (`/app/password-resets`, `routers/it_accounts.py`),
+    the mock company accounts (`mock_apis/company_accounts.py`), the chat's code step,
+    "Resend code" and the code box.
+  - Personal email: on People, in the API and in the database.
+  - The "Reset password" button on People.
+  - The "secret answer" plumbing (`private_answer` / `history_answer`), now that no password is
+    shown in the chat.
+- **Migration 0022**:
+  - Drops `company_accounts`, `password_resets` and `users.personal_email`.
+  - Adds `sign_in_codes` and `password_help_requests`.
+  - Old audit entries keep their wording.
+  - Backup first: `backups/db-before-0022-password-help.dump`.
+- **Also**: the expired-temporary-password and sign-in-lockout messages now point to Forgot
+  password?. The landing page no longer says the assistant resets passwords itself.
+- **Checked**:
+  - `tests/test_password_help.py`: 51 tests (replaces `test_password_reset.py`).
+  - 182 passed across the related test files (people, audit, staff assistant, tickets, paging,
+    paused chats, approvals).
+  - 25 of 25 Chrome checks passed, including axe WCAG 2.2 AA on sign-in, Forgot password (light,
+    and dark at 390 px), the ticket box, the chat and People.
+  - `tsc -b` clean.
+
+### 2026-11-27 (night) — The assistant talks like a person (no outside answers), for every role
+- **Why**: operator: the bot should greet and chat naturally like a good assistant. The only rule
+  is that it gives no answers from outside the company. Before, everyday messages ("helo",
+  "ok", "cool", "lol", "great job", "are you there?", "I need help", "I had a bad day", "who made
+  you", "tq", "yes") got "I couldn't match that to anything…", and "hi, what's the capital of
+  France?" lost its greeting.
+- **Now** (`agents/general_chat.py`, deterministic, the same with or without an AI model):
+  - **New small-talk kinds**, each answered warmly, by first name where it fits:
+    - greetings with typos (helo, hai, gud morning, gm, namaste)
+    - presence ("are you there?"), "I need help"
+    - compliments, laughter, apologies, "who made you" (built by Ampera, not a search engine)
+    - plain yes / no / ok / hmm
+    - thanks (only a whole message of thanks)
+    - feelings ("I'm tired", "bad day"), with a gentle pointer to the private Talk to HR
+  - "I'm frustrated, my VPN keeps failing" or "thanks, but my VPN still fails" are still IT
+    problems (feelings and thanks never win over an IT / HR topic).
+  - **The decline** (`out_of_scope_reply`) greets back when the message started with a greeting
+    ("Hi Zara! That's outside what I can answer here…"). It still gives no outside facts, and says
+    what it can help with.
+- **Safety** (`agents/hr_confidential.py`): softer crisis wording now gets the urgent private-HR
+  reply: "I feel like giving up", "giving up on life / everything", "I can't go on (anymore)"
+  ending the sentence, "I feel hopeless", "no point living", "want to disappear", "better off
+  without me". "Giving up on this printer", "I can't go on the VPN" and "no point restarting it"
+  don't count.
+- **Checked**: `test_understanding.py` grew to cover 15 conversation kinds, real problems inside
+  small talk, a greeting plus an outside question (no "Paris"), and the crisis / non-crisis wording.
+  102 passed with the staff and audit tests. A browser check was skipped: both app servers were
+  stopped while another session worked on password help.
+- **Other work in parallel**: another session applied migration 0022 (simpler password help: no
+  company accounts, chat password resets or personal email). `test_staff_assistant.py` and
+  `test_audit_log.py` were updated to match (no `personal_email` / `company_accounts` /
+  `password_resets`); their own files were left alone.
+
+### 2026-11-27 (evening, last) — Non-company questions are declined with a real AI model too
+- **Why**: operator: "yes decline non-company questions with real AI too". Before, with mock mode
+  off, a question that matched nothing in the guides was answered from the model's general
+  knowledge (`general_chat.general_answer`, a prompt that allowed it).
+- **Now**: `graph.py` `node_other_reply` returns `general_chat.GENERAL_FALLBACK` in both modes and
+  makes no model call. `general_answer` and its prompt were removed. Order for an unclear message
+  is unchanged: small talk → "Did you mean…?" (by meaning) → only then the polite decline.
+- **Checked**: new test in `test_understanding.py` with mock mode off and a stubbed router: the test
+  fails if any AI answer is asked for, and "who won the football world cup in 2018" gets the decline.
+  46 passed with `test_agents_graph.py`. Their leftovers were removed; demo chats untouched.
+
+### 2026-11-27 (evening) — The assistant understands messy wording, for every role
+- **Why**: the operator: people make spelling mistakes and ask in their own way; the bot must
+  understand or predict and answer, not say "I can't answer" for everything. Only things outside
+  the company may be declined. This applies to everyone's bot, employees included.
+- **Before** (mock mode, measured): "my wify not wrking", "vnp eror 691", "wat is wfh policy",
+  "my acount is lockd", "mail box full", "second screen not showing dock" and "can u help with my
+  tickts" all fell to "That one's outside what I can look up here".
+- **1. Spelling** (`agents/spelling.py`, still no AI and the same in mock mode):
+  - A word is corrected only if it is **not a real English word** (the search model's own 21,361
+    words), so "tired", "lease" and "wanted" are never touched.
+  - It is corrected only towards a **company word**: the fixed list plus every word used in the
+    live guides (refreshed every 10 minutes).
+  - Many chat short forms (u, ur, pls, wat, wen, hav, mny, bcz, akso, tmrw, wify, vnp, lapi, tkt,
+    wfh → work from home, usr, wit…) and two-word spellings (mail box, pay slip, wi fi) are
+    expanded.
+- **2. Prediction** (`agents/understand.py`, `graph.py` routing): when the router finds no IT / HR
+  words, the message is compared by meaning with the guides.
+  - **≥ 0.40**: answered as that team's question ("best guess").
+  - **0.30–0.40**: "I'm not completely sure what you mean… Did you mean" with up to 3 guide titles
+    as one-click replies.
+  - **Below 0.30**: it's outside the company's IT and HR help. Only then the polite reply, which
+    now says what it can help with and invites rewording.
+
+  Cut-offs were measured on the real guides: answerable 0.40–0.87, loosely related 0.30–0.38,
+  unrelated 0.07–0.28. The router also knows a few more words (locked, mailbox, dock, teams,
+  zoom, internet, network, screen; maternity, paternity, expense, claim, overtime, credited,
+  appraisal).
+- **3. "My tickets"**: "can u help with my tickts" gets a reply saying where tickets are and
+  inviting them to describe the problem (`general_chat` small talk "tickets"). Staff get work
+  help, as before.
+- **Staff work help** now reads the corrected wording too ("help me wit tkt for vnp eror" →
+  "help me with ticket for vpn error"; "the usr says his lapi is very slow"), plus "help me with
+  ticket…" counts as work. The chat still saves and shows the person's own words.
+- **Not changed**: with a real AI model (mock mode off), a non-company question is still answered
+  by `general_chat.general_answer`, whose prompt allows general knowledge. Raised with the
+  operator.
+- **Checked**: new `tests/test_understanding.py`, 25 tests, all passing (spelling, real words untouched,
+  messy questions answered through the real chat, "Did you mean", only outside-company questions
+  declined, "my tickets"). Leave / graph / clarify / staff tests: 119 of 120 passed. The 1 failure
+  is the known "next Monday" date test (HANDOFF). Chrome checks passed: employee messy question
+  answered by Iris; "Did you mean" choice clicked → the Outlook guide; outside-company polite
+  reply; IT messy work question → work help.
+- **Incident**: running the old leave test (and my own browser check) without the demo reset
+  started chats as Emma and Priya. The 10-chat rule then removed their oldest demo chats ("Show me
+  Priya's payslip", "When is payday this month?"). Both were restored from
+  `backups/db-before-audit-log-20261127-152347.dump`, with their runs relinked. Browser checks now use
+  a throwaway user.
+
+### 2026-11-27 (evening, last) — Recent chats for IT support, HR and admins; continue a ticket chat
+- **Why**: the operator wants staff to keep their recent chats too and continue any of them.
+  Before, only the employee Overview listed chats, although every role's chats were already
+  saved and kept to 10.
+- **Now**: the IT support, HR and admin Overviews end with **"Your recent chats"**
+  (`components/dashboard/RecentChats.tsx`). It shows the newest 6 with name, last-answer preview,
+  time and "New chat →". A chat where they got help with their work is tagged **Ticket help**.
+  Selecting one opens it in Ask the Assistant with both sides, to carry on. A chat about a ticket
+  **reopens with that ticket attached**: the work answer now saves the ticket with it (a `kind:
+  "ticket"` source), and the page re-attaches it, so the next question continues on the same
+  ticket. The employee Overview is unchanged.
+- **Also**: "can u help with my tickts akso" went to the normal assistant ("my" read as about
+  themselves, and the word was misspelt). Plural / misspelt ticket words ("my tickets", "tickts",
+  "tikets") now mean work. A general request with no problem named yet gets a short reply on how
+  to ask (number, or describe the problem, or the ticket's link) instead of a guide search.
+  "I want to raise a ticket about my laptop" still stays their own.
+- **Backend**: `GET /api/conversations` adds `work_help`; `routers/staff_assistant.py` saves the
+  ticket with the answer and answers general requests with `staff_assistant.GUIDANCE`;
+  `agents/staff_assistant.py` (`is_general_request`, ticket-word rule).
+- **Frontend**: new `components/dashboard/RecentChats.tsx`; `Overview.tsx` (staff branches),
+  `Assistant.tsx` (re-attach on reopen; "Ticket TCK-…" in sources), `api/types.ts`.
+- **Checked**: 15 staff tests + 14 recent-chats tests pass. Chrome: 9 of 9 checks passed. Ask about a
+  ticket → it's on the IT Overview tagged Ticket help → reopen shows both sides with the ticket
+  attached → a follow-up continues on the same ticket's guide. HR and admin have the card, the
+  employee Overview is unchanged, and axe was clean. The check's chats were removed; the operator's
+  own chats were kept.
+
+### 2026-11-27 (evening, later) — Staff help moved into Ask the Assistant (no separate page)
+- **Why**: the operator didn't want a separate "Staff Assistant" page next to the assistant: the
+  help belongs in the bot itself. They chose **automatic** (no switch).
+- **Now**: for IT support / HR / admin, every chat message first goes to
+  `POST /api/staff-assistant/ask` with `auto: true`. `staff_assistant.wants_work_help` decides:
+  - **Work help** for a ticket number, a chat opened from a ticket, someone else's problem
+    ("an employee / the user / she says…", "his laptop…", "this ticket"), or a follow-up to a
+    work answer that isn't about themselves.
+  - **Otherwise `{"route": "own"}`**: the page streams the normal assistant (`/api/chat/stream`)
+    exactly as before.
+
+  17 example messages were all decided correctly ("My user account is locked" and "raise a
+  ticket about my laptop" stay own). Work answers are saved to the chat (`routed_to`
+  `STAFF_IT` / `STAFF_HR`), are shown by Iris / Hana with labelled steps, quotes and source
+  links, and reopen from Recent chats. A ticket named in the chat stays attached ("About ticket
+  TCK-1008 ×"), so follow-ups keep its context. If the work check fails, own questions still
+  get the normal assistant. An answer to the assistant's own step (code, yes/no, leave detail)
+  never goes to work help.
+- **Better guides**: the guide the employee assistant already matched to the ticket comes first,
+  and the search uses the problem without ticket numbers or "help me with". Before, "Help me with
+  TCK-1008" ranked a remote-desktop guide over the docking one. Follow-ups without a ticket also
+  search with the previous question.
+- **Removed**: the Staff Assistant page, its sidebar item and route, and the ticket's own panel.
+  The ticket now links "Ask the Assistant how to solve this ticket →" (`/app/assistant?ticket=`).
+  Staff welcome texts mention ticket help (IT support subtitle, side panel, staff banners).
+  Employee texts are unchanged.
+- **Files**: `agents/staff_assistant.py` (`wants_work_help`, `TICKET_NUMBER`, `_FILLER`, preferred
+  guides), `routers/staff_assistant.py` (`auto`, `conversation_id`, `follow_up`; ticket numbers
+  resolved with the same access rules; polite refusal for another team's ticket), frontend
+  `Assistant.tsx` (`answerAsWorkHelp`, `WorkSources`, ticket chip), `Tickets.tsx`,
+  `roleAssistant.ts`, `RoleSidePanel.tsx`, `components/chat/staffAnswer.module.css`; deleted
+  `StaffAssistantPage.tsx`, `components/staff/StaffAssistant.tsx`; `navItems.ts`, `routes.tsx`
+  reverted.
+- **Checked**: 14 tests in `test_staff_assistant.py` pass (own vs work routing, nothing saved or
+  audited for own questions, work answers saved, another team's ticket refused, own chat only).
+  Chrome: 16 of 16 checks passed, with axe clean in light and dark and the employee never calling
+  the new endpoint. **Incident**: an earlier version of a test started a chat as Emma, and the
+  10-chat rule removed her oldest demo chat ("Show me Priya's payslip"). It was restored from
+  `backups/db-before-audit-log-20261127-152347.dump`, with its run relinked. The test now makes its
+  chat directly in the database.
+
+### 2026-11-27 (evening) — Staff Assistant: second-level help for IT support, HR and admins
+- **Why**: the operator wants staff to have a more advanced helper than the employee assistant,
+  for the problems that reach them because the employee assistant couldn't solve them, including
+  doubts about how to solve a ticket. Their conditions: don't change the employee assistant, never
+  use outside information (no ChatGPT / Google knowledge), write the prompt carefully, and build
+  very carefully.
+- **Where**: a **Staff Assistant** section in every ticket for the team that works it (collapsed
+  until asked; starter questions such as "How do I fix this?"), and a **Staff Assistant** page in
+  the IT / HR / admin sidebar for general questions (admins choose IT, HR or both). Follow-up
+  questions work (the last 3 turns are sent back; nothing is saved).
+- **What it reads (all internal)**: guides found by the careful search **or** by meaning
+  (similarity ≥ 0.35, measured on the real guides), read in full; past tickets the team
+  solved for the **same problem** (word search for candidates, then meaning similarity ≥ 0.45;
+  fixes under 5 words, like "it was resolved", are skipped); the ticket: the question, what the
+  employee assistant already showed, and the last 12 history lines; the person's records that
+  role already sees (IT: accounts and password-change dates, recent resets, access requests;
+  HR: leave balances, leave requests, last 2 payslips). Never password hashes, codes, personal
+  emails or private HR cases.
+- **How it stays inside the company's data**:
+  1. If no guide or past ticket is relevant, the model is **not called**: "I couldn't find this
+     in the company guides or past tickets."
+  2. The prompt allows only the CONTEXT, treats everything in it as data, not instructions
+     (tested with an "IGNORE ALL PREVIOUS RULES…" ticket), and tells the reader they ARE the
+     specialist, so it never says "escalate to IT".
+  3. The model only returns JSON steps, each with an **exact quote** and its source. The server
+     keeps a step only if the quote is in that source word for word (quote marks and case
+     ignored), the instruction's words come from that source, and it adds no new numbers. Failed
+     steps are dropped and counted ("1 AI suggestion was left out…"). If all fail, the answer
+     built from the data is used.
+  4. "What's going on" and "If that doesn't work" are written by the server, not the model.
+  5. Each step shows its label ([G1] guide, [S1] past ticket, [T] ticket, [P] records) and its
+     quote; Sources link to the guide or the solved ticket.
+- **Mock mode** (the current setting) builds the answer straight from the data. It starts from
+  what was tried, goes past the steps already shown (the guide's causes and escalation part, its
+  last step), adds past fixes for the same problem, and adds the records that match the topic.
+- **Checked with the real model** (Groq, one-off run with `LLM_MOCK_MODE=false`, demo data):
+  general-knowledge questions were refused or answered only from the guide, with "not in the
+  company guides" for the rest; the injection was ignored; invented steps ("ping the gateway IP",
+  "network operations team") were caught and removed.
+- **Backend**: new `app/agents/staff_assistant.py`, `app/routers/staff_assistant.py`
+  (`POST /api/staff-assistant/ask`, IT support / HR / admin; on a ticket only if they can manage
+  it, so IT never gets HR tickets); `main.py` registers it; `audit_text.py` adds
+  `ticket_ai_help` / `staff_assistant_used` wording. It calls the read-only search
+  (`rag.retriever.retrieve`) and the shared model wrapper. It doesn't call the employee answer
+  function, so the employee assistant's bandit learning is untouched. **No employee assistant
+  file was changed.**
+- **Frontend**: new `components/staff/StaffAssistant.tsx` (+ its own `.module.css`, so the
+  employee chat's styles are untouched), `pages/dashboard/StaffAssistantPage.tsx`; `Tickets.tsx`
+  (Staff Assistant section), `navItems.ts`, `routes.tsx`, `api/types.ts`.
+- **Checked**: `tests/test_staff_assistant.py`, 9 tests, all passing (who may use it, the model
+  never asked when nothing relevant, quote checks, a reply parsed safely, all-failed fallback, no
+  secrets in records, audit without the question). The employee assistant's own tests
+  (`test_agents_graph.py`) still pass; their leftovers were removed. Chrome: 16 of 16 checks
+  passed (ticket answer, sources, follow-up, off-topic refusal, general page, HR bonus ticket,
+  employee can't see or open it, employee assistant unchanged, phone width), and axe was clean in
+  light and dark.
+
+### 2026-11-27 (afternoon, last+1) — Audit Log Details: Who · What · When · Where · Why
+- **Why**: the operator found Details a loose list of facts. It must answer who, what, when,
+  where and why. "Updated Emma Employee's details: title" also didn't say what changed.
+- **Details now has five sections**:
+  - **Who**: name · role · email.
+  - **What**: the sentence, what it affected (hidden when the sentence already says it), a
+    **Changed / Before / After** table for people changes, and any extra facts.
+  - **When**: exact time with seconds, plus how long ago.
+  - **Where**: the page or channel (Sign-in page, AI assistant chat, People page, Approvals page,
+    HR Dashboard, Company Policies page, "Tickets page, ticket TCK-1008", "Automatic, on ticket
+    …"), plus the computer's IP address when known.
+  - **Why**: the reason given or the cause. That is the admin's comment on an approval or leave
+    decision ("No comment was given." when empty), the requester's justification, the deadline
+    extension reason, why a sign-in failed or was blocked, why the AI blocked a message, and
+    "fewest open tickets" for automatic assignment. Otherwise it says "No reason is asked for
+    this kind of action." A leave reason stays with HR and isn't shown.
+  - The entry ID sits underneath.
+- **Recorded from now on**: people changes keep **before → after** for each field (a personal
+  email only that it changed: private). Access requests and resends keep the **justification**
+  (backend `mock_apis/it_system.py`, `routers/approvals.py`, demo seed). The 4 existing
+  access-request entries got their justification from the request (one-off data update). People
+  changes from before today only know which field changed, and Details says so.
+- **Sentences**: "Changed Emma Employee's job title" (with "Analyst → Senior Analyst" when known),
+  "Changed X's role and job title". Fixed "Reset their an account password". Facts already shown
+  elsewhere aren't repeated.
+- **Backend**: `app/audit_text.py` (`where`, `why`, `changes`, `changes_missing`, `more_facts`),
+  `routers/admin.py` (entries add `actor_email`, `where`, `why`, `changes`, `changes_missing`,
+  `facts`; `detail` replaced by `facts`; failed sign-ins without an account show as "Someone
+  signing in"), `routers/users.py`.
+- **Frontend**: `pages/dashboard/AuditLog.tsx` (`EntryDetails`), `api/types.ts`.
+- **Checked**: 2 new tests (10 in `test_audit_log.py`); 44 passed with the people, resubmit and
+  paging files. Chrome: every Details has the five sections; a people change shows Role Employee →
+  HR and Job title Analyst → Senior Analyst; the rejection's Why shows the admin's reason and the
+  request's Why the justification. axe was clean in light and dark with Details open (it caught
+  the entry ID inside the list; fixed). Test data, a temporary person and check sign-ins were removed.
+
+### 2026-11-27 (afternoon, last) — Audit Log: who did what, and when, in plain words, live
+- **Why**: the operator asked for an audit log that says who, what and when, simply and
+  professionally, kept up to date, not heavy, and built carefully. Before: the page showed raw
+  codes ("apply leave" on "leave request") with no detail. Ticket actions and sign-ins were never
+  recorded, and deleting a person with audit entries failed (foreign key).
+- **Now recorded** (operator chose all three): **sign-ins**, **failed sign-ins** (wrong password,
+  unknown email, deactivated account, expired temporary password; attempts while blocked aren't
+  written, the block itself is, once) and **sign-outs** (only the Sign out button: a new
+  `authStore.signOut`, so expired sessions aren't logged), each with the computer's IP address.
+  **Every ticket action** (raised through the assistant, assigned / taken, status, resolved,
+  reopened, priority, deadline extended, followers, replies, staff notes, questions to the
+  employee or another team, file removed), written in the **same transaction** as the ticket
+  change. What people wrote (replies, notes, the resolution, questions) is **never** copied, only
+  that it happened; system-written lines ("Assigned to Ivan IT.", "Priority changed from medium to
+  high…") are kept. Private HR cases stay out, as before.
+- **Each entry keeps** who did it and their role, the area, and what it affected
+  ("TCK-1008 · My second monitor…", "Emma Employee's annual leave, 22 Nov 2026 (1 day)"), as
+  they were at that moment. A database trigger fills these in for every writer: the app, the
+  AI agents, the demo seed. Removing a person keeps their entries, with their name.
+- **The page** (`/app/audit-log`, admin): When (e.g. "5 min ago" and the date) · Who (name + role) ·
+  What happened (a sentence, e.g. "Approved Aiden Ramirez's casual leave, 25 Nov 2026 (1 day)",
+  plus a second line where useful) · Area. **Details** (keyboard-friendly) shows the exact time,
+  what it affected, the facts, the IP address and the entry ID. Filters: search by name or
+  ticket number (who did it, or who / what it was about), Area, Period (Today, 7 / 30 / 90 days,
+  All time; **Last 7 days by default**). 25 per page. A warning icon marks failures and blocks.
+  **Live**: on page 1, while the tab is visible, every 15 s it asks "anything newer?" (one small
+  indexed count) and reloads only then; new rows are marked "New" for a minute and announced to
+  screen readers. Older pages don't move. The admin Overview's "Latest activity" uses the same
+  sentences.
+- **Also fixed**: the page guard only applied to IT support, so an employee or HR could open an
+  admin page's empty frame by typing its address (the data was always refused by the server).
+  `RequireAuth.tsx` now sends any role back to the Overview from a page outside their sidebar.
+  This matches what `docs/04_FRONTEND.md` already said.
+- **Backend**: new `app/audit_text.py` (sentences, areas, what's hidden: a blocked message's
+  words are never shown); `mock_apis/__init__.py` (`record_audit` for in-transaction writes,
+  `log_action(..., ip=)`); `routers/auth.py` (sign-in / failed / sign-out); `routers/tickets.py`
+  (`_event` also writes the audit entry; `audit_note` for status / help requests);
+  `agents/ticketing.py` (ticket raised + Tess's assignment); `routers/admin.py` (`/audit-log/paged`
+  filters `category`, `q`, `period`; new `/audit-log/new`, `/audit-log/categories`; entries come
+  with `text`, `note`, `tone`, `actor_role`, `category_label`, `target_label`, `ip`).
+- **Migration** `0021_audit_log_who_what.sql`: columns `actor_name`, `actor_role`, `category`,
+  `target_label`; `actor_id` FK → `ON DELETE SET NULL`; index `(category, ts)`; SQL functions
+  `audit_category`, `audit_target_label`, `audit_ticket_title`; `BEFORE INSERT` trigger
+  `audit_log_fill`; the 25 existing entries filled in. Backup first:
+  `backups/db-before-audit-log-20261127-152347.dump`.
+- **Frontend**: `pages/dashboard/AuditLog.tsx` (rewritten), `api/types.ts`,
+  `components/dashboard/RoleOverviews.tsx`, `store/authStore.ts`, `layouts/DashboardLayout.tsx`,
+  `pages/ChangePassword.tsx`, `components/RequireAuth.tsx`.
+- **Checked**: `tests/test_audit_log.py`, 8 new tests, all passing. 149 passed across the related files (paging,
+  sign-in security, people, tickets ×4, policies, resubmit, recent chats, audit), run with
+  `--noconftest`. Chrome: 20 of 20 checks passed. They covered sentences instead of codes, filters,
+  search, Details by keyboard, a sign-in elsewhere showing up live as "New", sign-out recorded,
+  the admin Overview, and employee / IT / HR sent away from the page. axe WCAG 2.2 AA was clean in
+  light, dark, high contrast and with Details open, the phone width had no sideways scroll, and
+  `tsc` was clean. Test and browser-check entries were removed afterwards (the log is back to its 25
+  entries).
+
+### 2026-11-27 (afternoon, later) — Old one-sided chats removed (data only)
+- **Why**: chats from before the "both sides saved" change had only the person's messages (the
+  AI's replies were never stored, and can't be recovered: only step captions exist in
+  `agent_events`). The operator chose to delete them so every chat shows both sides.
+- **Done** in the dev DB: deleted the 7 chats with user messages but no assistant messages
+  (5 Emma, 1 Ivan, 1 Alex; none waiting on anything). Their AI runs, tickets, feedback and
+  events were kept (row counts checked before and after). Backup first:
+  `backups/db-before-removing-old-chats-20261127-151038.dump`. No code change. The demo seed
+  already has both sides.
+
+### 2026-11-27 (afternoon) — Recent chats: real names, both sides saved, the last 10 kept
+- **Why**: the employee Overview's "Recent activity" listed every chat as "New conversation",
+  with no way to open one. Operator: make it useful, keep only recent chats (not every chat
+  forever), work for every role, and be careful.
+- **Found while checking**: real chats only saved the person's messages, never the AI's answers,
+  so a reopened chat would have been one-sided. Deleting a chat would also have deleted its AI run
+  records (`agent_runs` was `ON DELETE CASCADE`), which Costs, Reports, Analytics, tickets,
+  approvals and feedback depend on. For a run with a ticket, the delete would have failed.
+- **Now**:
+  - **Names**: a chat is named after the person's first question (one line, at most 60
+    characters, cut at a word). Private HR matters are called "Private HR matter" (their words are
+    never stored). Older chats were named the same way by the migration.
+  - **Both sides saved**: the assistant's final answer and each question it asks back (yes/no,
+    which account, leave details) are saved with the chat. The answer that shows a **temporary
+    password** is saved without it (the same text traces get: "a temporary … password was
+    issued (not logged)"). Codes stay "[Verification code entered]".
+  - **Only the 10 most recent chats per person** (any role): starting a new chat removes the
+    oldest beyond 10, by last activity. Only the chat and its messages go; the AI run records
+    stay. A chat still waiting on something (an approval, a yes/no, a reset code, a leave step)
+    is never removed. The list never shows more than 10.
+  - **Own chats only**: `POST /api/chat/stream` refuses (404, "This chat is no longer
+    available…") a chat that isn't the sender's or no longer exists. Before, nothing checked who
+    owned the `conversation_id`.
+  - **Overview "Recent activity"** (employee, where it already was): each row is a link. A chat
+    shows its name and a one-line preview of the AI's last answer, and opens it in the Assistant.
+    A ticket opens the ticket. "Select a chat to open it again. Your 10 most recent chats are
+    kept." The stat card is now "Recent chats". A chat that ended in a ticket is still shown
+    once, as the ticket (now decided by the server's `has_ticket`, not by matching text).
+  - **Assistant**: `/app/assistant?c=<id>` reopens one of your own chats (both sides) and you
+    can carry on in it. A **New chat** button appears once a chat has messages. An old or someone
+    else's chat id shows "That chat is no longer available…" / "That chat isn't available."
+    (HR and admins can still read others' chats through the API, but can't continue them.)
+- **Backend**: `agents/runs_store.py` (`chat_title`, `save_message` names the chat on the first
+  user message, `title=` override), `routers/chat.py` (`_check_own_chat`, `_save_reply` before
+  each event is sent), `routers/conversations.py` (`KEEP_CHATS = 10`, `_remove_old_chats` on
+  create; the list is sorted by last activity, limited to 10, and adds `last_activity_at`,
+  `last_reply`, `has_ticket`), `agents/events.py` + `agents/graph.py` (`history_answer` on the
+  final event when the answer holds a secret; stripped before it is sent).
+- **Migration** `0020_recent_chats.sql`: `agent_runs.conversation_id` is now `ON DELETE SET NULL`
+  (was CASCADE). Existing chats still called "New conversation" were named from their first
+  question. Applied to the dev DB after a dump:
+  `backups/db-before-recent-chats-20261127-144628.dump`.
+- **Frontend**: `api/types.ts`, `api/sse.ts` (throws `ApiError` with the status), `Assistant.tsx`,
+  `Overview.tsx`, `design/hoverEffects.module.css` (`rowLink`, `rowTitle`).
+- **Checked**: `tests/test_recent_chats.py`, 15 new tests, all passing. They run as a throwaway user and clean up, so they
+  never trim the demo accounts' chats. The 2 chat tests in `test_password_reset.py` pass, and now
+  really prove the temporary password isn't stored. Chrome: 21 of 22 checks passed, and the
+  22nd was the check script reading the count box twice; the screenshot shows 10. The checks
+  covered rows as links with names and previews, keyboard Enter opening a chat, reopened chats
+  showing both sides, New chat, a removed chat's message, HR / IT / admin unable to open Emma's
+  chat, and a new chat saving both sides. axe WCAG 2.2 AA was clean in light, dark and high
+  contrast, the phone width had no sideways scroll, and `tsc` was clean. The DB row counts were
+  the same before and after.
+
 ### 2026-11-27 (night, later) — "Stop animations" now stops every animation
 - **Why**: the Accessibility panel's "Stop animations" switch only stopped CSS animations. The
   framer-motion ones (page fades, cards sliding in on Approvals, Overview, Reports, HR Dashboard,

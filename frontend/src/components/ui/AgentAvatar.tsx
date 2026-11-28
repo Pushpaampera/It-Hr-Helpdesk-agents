@@ -3,8 +3,8 @@
  *
  * Built so nobody can mistake an agent for a person:
  * - a rounded square (people's avatars are circles) in a navy→magenta gradient,
- * - the agent's own icon, which says what it does (Gus a shield, Sage a network, Iris a laptop
- *   with a cog, Hana a person with a book, Atlas a lightning bolt, Tess a ticket, Finn a thumbs-up),
+ * - the agent's own icon, which says what it does (The Privacy Agent a shield, the Front Desk Agent a network, the IT Support Agent a laptop
+ *   with a cog, the HR Support Agent a person with a book, the Task Action Agent a lightning bolt, the Ticket Agent a ticket, the Feedback Agent a thumbs-up),
  * - a small robot badge in the corner marking it as AI (shown from 28px up; below that the shape
  *   and icon carry it).
  * Agents are told apart by icon and name, never by colour alone. Decorative by default (the
@@ -16,13 +16,13 @@ import type { CSSProperties } from "react";
 import type { AgentKey } from "../../design/agents";
 
 export const AGENT_ICONS: Record<AgentKey, typeof Bot> = {
-  guard: ShieldCheck, // Gus — Privacy Guardian
-  supervisor: Network, // Sage — Request Router
-  it_support: MonitorCog, // Iris — IT Specialist
-  hr_policy: BookUser, // Hana — HR Policy Expert
-  action: Zap, // Atlas — Task Doer
-  ticketing: Ticket, // Tess — Case Handler
-  feedback: ThumbsUp, // Finn — Quality Keeper
+  guard: ShieldCheck, // the Privacy Agent
+  supervisor: Network, // the Front Desk Agent
+  it_support: MonitorCog, // the IT Support Agent
+  hr_policy: BookUser, // the HR Support Agent
+  action: Zap, // the Task Action Agent
+  ticketing: Ticket, // the Ticket Agent
+  feedback: ThumbsUp, // the Feedback Agent
 };
 
 type AgentAvatarProps = {

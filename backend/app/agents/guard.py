@@ -1,4 +1,4 @@
-"""Gus, the Privacy Guardian — no LLM, pure rules. Runs before any other agent sees the
+"""The Privacy Agent — no LLM, pure rules. Runs before any other agent sees the
 message. Blocks requests for another person's personal/payroll data unless the requester is
 HR/admin, blocks bulk personal-data dumps even for HR, flags prompt-injection patterns, and
 logs every block to audit_log.

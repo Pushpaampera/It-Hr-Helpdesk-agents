@@ -17,7 +17,7 @@ import { staggerContainer } from "../../design/motion";
 import PageTransition from "../../design/pageTransition";
 
 const ROUTE_LABEL: Record<string, string> = {
-  IT: "IT questions (Iris)", HR: "HR questions (Hana)", OTHER: "General chat (Sage)", BLOCKED: "Blocked by the privacy guard (Gus)",
+  IT: "IT questions (IT Support Agent)", HR: "HR questions (HR Support Agent)", OTHER: "General chat (Front Desk Agent)", BLOCKED: "Blocked by the privacy guard (Privacy Agent)",
 };
 
 /** Dollar label with enough decimals to tell small amounts apart (AI costs are often fractions of a cent). */

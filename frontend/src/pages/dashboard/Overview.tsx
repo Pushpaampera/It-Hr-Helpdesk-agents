@@ -2,7 +2,7 @@ import { motion } from "framer-motion";
 import { KeyRound, LifeBuoy, MessageCircle, PlaneTakeoff } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Area, AreaChart, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { apiGet } from "../../api/client";
@@ -15,6 +15,7 @@ import InfoTooltip from "../../components/ui/InfoTooltip";
 import Panel from "../../components/ui/Panel";
 import StatCard from "../../components/ui/StatCard";
 import DashboardHeader from "../../components/dashboard/DashboardHeader";
+import RecentChats from "../../components/dashboard/RecentChats";
 import { fadeUp, staggerContainer } from "../../design/motion";
 import PageTransition from "../../design/pageTransition";
 import hover from "../../design/hoverEffects.module.css";
@@ -23,6 +24,12 @@ import { useAuthStore } from "../../store/authStore";
 type QuickAction = { label: string; icon: LucideIcon; to: string };
 
 const ask = (query: string) => `/app/assistant?q=${encodeURIComponent(query)}`;
+
+/** One line of a chat's last message for the Recent activity preview (markdown marks removed). */
+function previewText(text: string | null): string {
+  if (!text) return "";
+  return text.replace(/[*_`#>]+/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+}
 
 // Each role has its own Overview: employees get a self-service home; IT support, HR and admins
 // get a layout built around their own work (components/dashboard/RoleOverviews.tsx).
@@ -37,7 +44,7 @@ const EMPLOYEE_BANNER = "This page shows your own recent tickets and conversatio
 const EMPLOYEE_ACTIONS: QuickAction[] = [
   { label: "Ask a question", icon: MessageCircle, to: "/app/assistant" },
   { label: "Apply for leave", icon: PlaneTakeoff, to: ask("I'd like to apply for leave") },
-  { label: "Reset password", icon: KeyRound, to: ask("I need to reset my password") },
+  { label: "Forgot a password", icon: KeyRound, to: ask("I forgot my password") },
   { label: "Request access", icon: LifeBuoy, to: ask("I need access to a system") },
 ];
 
@@ -89,11 +96,18 @@ export default function Overview() {
             <AdminHelpRequests />
             <AdminHealth />
             <StaffOverview />
+            <RecentChats />
           </div>
         ) : user.role === "hr" ? (
-          <HrOverview />
+          <div style={{ display: "grid", gap: "var(--space-5)" }}>
+            <HrOverview />
+            <RecentChats />
+          </div>
         ) : (
-          <ItSupportOverview />
+          <div style={{ display: "grid", gap: "var(--space-5)" }}>
+            <ItSupportOverview />
+            <RecentChats />
+          </div>
         )}
       </div>
     </PageTransition>
@@ -288,17 +302,20 @@ function EmployeeOverview() {
   }
 
   const openTickets = tickets.filter((t) => t.status !== "resolved" && t.status !== "closed");
-  // A conversation that ended in a ticket is shown once, as the ticket.
-  const ticketQuestions = new Set(tickets.map((t) => t.summary.match(/"([^"]+)"/)?.[1] ?? ""));
 
+  // Every row opens what it describes. A chat that ended in a ticket is shown once, as the ticket;
+  // chats are named after their first question, with the last message as a preview.
   const timeline = [
     ...tickets.slice(0, 6).map((t) => ({
       id: `t-${t.id}`, kind: "ticket" as const, at: t.created_at,
-      text: `Ticket opened: ${ticketTitle(t.summary)}`, status: t.status,
+      text: `Ticket opened: ${ticketTitle(t.summary)}`, preview: "", to: `/app/tickets?ticket=${t.id}`,
     })),
-    ...conversations.filter((c) => !ticketQuestions.has(c.title)).slice(0, 6).map((c) => ({
-      id: `c-${c.id}`, kind: "conversation" as const, at: c.created_at,
-      text: c.title || "Conversation with the AI Assistant", status: c.status,
+    ...conversations.filter((c) => !c.has_ticket && c.message_count > 0).slice(0, 6).map((c) => ({
+      id: `c-${c.id}`, kind: "conversation" as const, at: c.last_activity_at,
+      // The AI's last answer says most about the chat; older chats (from before answers were
+      // saved) fall back to the person's last message when it isn't just the title again.
+      text: c.title, preview: previewText(c.last_reply ?? (c.last_message !== c.title ? c.last_message : null)),
+      to: `/app/assistant?c=${c.id}`,
     })),
   ]
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
@@ -313,7 +330,7 @@ function EmployeeOverview() {
         style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-4)" }}
       >
         <StatCard label="Open tickets" value={openTickets.length} />
-        <StatCard label="Conversations" value={conversations.length} />
+        <StatCard label="Recent chats" value={conversations.length} />
       </motion.div>
 
       <Panel style={{ padding: "var(--space-5)" }}>
@@ -350,28 +367,38 @@ function EmployeeOverview() {
       </Panel>
 
       <Panel style={{ padding: "var(--space-5)" }}>
-        <h2 style={{ fontSize: "0.9375rem", marginBottom: "var(--space-4)", color: "var(--text-secondary)" }}>Recent activity</h2>
+        <h2 style={{ fontSize: "0.9375rem", marginBottom: "var(--space-1)", color: "var(--text-secondary)" }}>Recent activity</h2>
+        <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "var(--space-4)" }}>
+          Select a chat to open it again. Your 10 most recent chats are kept.
+        </p>
         {timeline.length === 0 ? (
           <p style={{ fontSize: "0.8125rem" }}>Nothing yet — ask the Assistant something to get started.</p>
         ) : (
-          <motion.div initial="hidden" animate="visible" variants={staggerContainer()} style={{ display: "grid", gap: "var(--space-3)" }}>
+          <motion.ul initial="hidden" animate="visible" variants={staggerContainer()} style={{ display: "grid", gap: "var(--space-1)", listStyle: "none", margin: 0, padding: 0 }}>
             {timeline.map((item) => (
-              <motion.div key={item.id} variants={fadeUp} style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
-                <span
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-                    width: 28, height: 28, borderRadius: "50%",
-                    background: "var(--brand-tint)",
-                    color: "var(--accent-primary)",
-                  }}
-                >
-                  {item.kind === "ticket" ? <LifeBuoy size={13} /> : <MessageCircle size={13} />}
-                </span>
-                <span style={{ fontSize: "0.8125rem", flex: 1 }}>{item.text}</span>
-                <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)", flexShrink: 0 }}>{timeAgo(item.at)}</span>
-              </motion.div>
+              <motion.li key={item.id} variants={fadeUp}>
+                <Link to={item.to} className={hover.rowLink}>
+                  <span
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+                      width: 28, height: 28, borderRadius: "50%",
+                      background: "var(--brand-tint)",
+                      color: "var(--accent-primary)",
+                    }}
+                  >
+                    {item.kind === "ticket" ? <LifeBuoy size={13} /> : <MessageCircle size={13} />}
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0, display: "grid", gap: 2 }}>
+                    <span className={hover.rowTitle} style={{ fontSize: "0.8125rem", color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.text}</span>
+                    {item.preview && (
+                      <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.preview}</span>
+                    )}
+                  </span>
+                  <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)", flexShrink: 0 }}>{timeAgo(item.at)}</span>
+                </Link>
+              </motion.li>
             ))}
-          </motion.div>
+          </motion.ul>
         )}
       </Panel>
     </div>

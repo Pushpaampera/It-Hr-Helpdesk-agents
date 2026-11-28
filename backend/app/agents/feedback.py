@@ -1,4 +1,4 @@
-"""Finn, the Quality Keeper. After the final answer, a feedback_requested event is emitted by
+"""The Feedback Agent. After the final answer, a feedback_requested event is emitted by
 the graph; when the user submits a rating, submit_feedback() computes the LinUCB reward and
 updates the bandit (app/bandit/store.py)."""
 from sqlalchemy import text

@@ -1,17 +1,18 @@
 /** "Choose a new password": the only page a person sees after signing in with a temporary
- * password (from the assistant's verified reset, or from IT support). The session is limited
+ * password (from IT support, or a new person's first password). The session is limited
  * until this is done — the backend refuses everything else — and the new password replaces it
  * with a normal session.
  *
  * Accessibility: every field is labelled, the rules are listed as text (met / not met is said in
  * words, not just shown), and errors are announced. */
 import { motion } from "framer-motion";
-import { Check, Circle, KeyRound, LogOut } from "lucide-react";
+import { KeyRound, LogOut } from "lucide-react";
 import type { FormEvent } from "react";
 import { useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 
 import AccessibilityPanel from "../components/AccessibilityPanel";
+import PasswordRules, { meetsPasswordRules } from "../components/PasswordRules";
 import SkipLink from "../components/SkipLink";
 import Button from "../components/ui/Button";
 import Logo from "../components/ui/Logo";
@@ -21,17 +22,10 @@ import { fadeUp } from "../design/motion";
 import { useAuthStore } from "../store/authStore";
 import { useUIStore } from "../store/uiStore";
 
-const RULES: { label: string; test: (p: string) => boolean }[] = [
-  { label: "At least 8 characters", test: (p) => p.length >= 8 },
-  { label: "An upper-case letter", test: (p) => /[A-Z]/.test(p) },
-  { label: "A lower-case letter", test: (p) => /[a-z]/.test(p) },
-  { label: "A number", test: (p) => /\d/.test(p) },
-];
-
 export default function ChangePassword() {
   const navigate = useNavigate();
   const reduceMotion = useUIStore((s) => s.reduceMotion);
-  const { isAuthenticated, user, changePassword, logout } = useAuthStore();
+  const { isAuthenticated, user, changePassword, signOut } = useAuthStore();
 
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -42,7 +36,7 @@ export default function ChangePassword() {
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (!user?.must_change_password) return <Navigate to="/app" replace />;
 
-  const rulesMet = RULES.every((r) => r.test(next));
+  const rulesMet = meetsPasswordRules(next);
   const mismatch = confirm.length > 0 && confirm !== next;
 
   async function handleSubmit(e: FormEvent) {
@@ -72,7 +66,7 @@ export default function ChangePassword() {
   }
 
   function handleSignOut() {
-    logout();
+    signOut();
     navigate("/login", { replace: true });
   }
 
@@ -102,29 +96,7 @@ export default function ChangePassword() {
           aria-describedby="password-rules"
           required
         />
-        <ul
-          id="password-rules"
-          aria-label="Password rules"
-          style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 4, fontSize: "0.875rem" }}
-        >
-          {RULES.map((rule) => {
-            const met = rule.test(next);
-            return (
-              <li
-                key={rule.label}
-                style={{ display: "flex", alignItems: "center", gap: 6, color: met ? "var(--text-primary)" : "var(--text-muted)" }}
-              >
-                {met ? (
-                  <Check size={16} color="var(--accent-primary)" aria-hidden="true" />
-                ) : (
-                  <Circle size={14} aria-hidden="true" />
-                )}
-                {rule.label}
-                <span className="sr-only">{met ? " (done)" : " (not yet)"}</span>
-              </li>
-            );
-          })}
-        </ul>
+        <PasswordRules id="password-rules" password={next} />
         <TextField
           label="Type the new password again"
           type="password"

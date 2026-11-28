@@ -50,7 +50,7 @@ export default function Evaluation() {
   return (
     <PageTransition routeKey="evaluation">
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-4)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-4)", flexWrap: "wrap" }}>
         <DashboardHeader title="Evaluation" subtitle="A fixed set of 70 test questions with known-correct answers, used to check how accurate the AI is." />
         <Button variant="primary" onClick={trigger} disabled={running} style={{ flexShrink: 0, marginTop: 2 }}>
           {running ? "Running (all 70 questions)..." : "Run evaluation"}

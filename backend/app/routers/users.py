@@ -13,7 +13,8 @@ Rules (enforced here, on the server):
     puts their open tickets and HR cases back in their team's queue, so nothing waits on someone
     who has left; so does moving IT support or HR to another role;
   * every change is written to the audit log.
-Password resets stay on the Password Resets page (routers/it_accounts.py).
+Forgotten passwords: the person resets their HelpDesk password from "Forgot password?" on the sign-in
+page (routers/forgot_password.py), or IT support helps from a ticket.
 """
 import re
 from datetime import datetime, timedelta, timezone
@@ -56,7 +57,6 @@ class PersonCreate(BaseModel):
     role: Role
     department: Department
     title: Title = ""
-    personal_email: Email | None = None
 
 
 class PersonUpdate(BaseModel):
@@ -65,10 +65,9 @@ class PersonUpdate(BaseModel):
     role: Role | None = None
     department: Department | None = None
     title: Title | None = None
-    personal_email: Email | None = None  # send null to clear it
 
 
-_SELECT = """SELECT id, name, email, personal_email, role, department, title, is_active,
+_SELECT = """SELECT id, name, email, role, department, title, is_active,
                     must_change_password, temp_password_expires_at, created_at
              FROM users"""
 
@@ -102,15 +101,6 @@ def _check_work_email(db: Session, email: str, except_id: str | None = None) -> 
     ).first()
     if taken:
         raise HTTPException(status.HTTP_409_CONFLICT, "Someone already has this work email.")
-
-
-def _check_personal_email(personal_email: str | None, work_email: str) -> None:
-    if not personal_email:
-        return
-    if not EMAIL_RE.match(personal_email):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The personal email doesn't look like an email address.")
-    if personal_email.lower() == work_email.lower():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The personal email must be different from the work email.")
 
 
 def _other_active_admins(db: Session, user_id: str) -> int:
@@ -191,17 +181,16 @@ def list_people(q: str = "", role: Role | None = None,
 @router.post("", status_code=201)
 def add_person(body: PersonCreate, current_user: User = Depends(_admin), db: Session = Depends(get_db)):
     _check_work_email(db, body.email)
-    _check_personal_email(body.personal_email, body.email)
     password = generate_temporary_password()
     expires_at = datetime.now(timezone.utc) + timedelta(days=NEW_USER_PASSWORD_DAYS)
     user_id = str(db.execute(
         text("""INSERT INTO users (name, email, password_hash, role, department, title, avatar_seed,
-                                   personal_email, must_change_password, temp_password_expires_at)
-                VALUES (:name, :email, :hash, :role, :dept, :title, :seed, :personal, true, :expires)
+                                   must_change_password, temp_password_expires_at)
+                VALUES (:name, :email, :hash, :role, :dept, :title, :seed, true, :expires)
                 RETURNING id"""),
         {"name": body.name, "email": body.email, "hash": hash_password(password), "role": body.role,
          "dept": body.department, "title": body.title, "seed": body.email.split("@")[0],
-         "personal": body.personal_email, "expires": expires_at},
+         "expires": expires_at},
     ).scalar_one())
     for leave_type, days in STANDARD_LEAVE:
         db.execute(
@@ -219,8 +208,7 @@ def add_person(body: PersonCreate, current_user: User = Depends(_admin), db: Ses
 def edit_person(user_id: str, body: PersonUpdate, background: BackgroundTasks,
                 current_user: User = Depends(_admin), db: Session = Depends(get_db)):
     old = _load(db, user_id)
-    changes = {k: v for k, v in body.model_dump(exclude_unset=True).items()
-               if k == "personal_email" or v is not None}
+    changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     changes = {k: v for k, v in changes.items() if v != old[k]}
     if not changes:
         return {"person": _shape(old), "released": NOTHING_RELEASED}
@@ -232,8 +220,6 @@ def edit_person(user_id: str, body: PersonUpdate, background: BackgroundTasks,
             raise HTTPException(status.HTTP_409_CONFLICT, "This is the only active admin. Make someone else an admin first.")
     if "email" in changes:
         _check_work_email(db, changes["email"], except_id=user_id)
-    if "email" in changes or "personal_email" in changes:
-        _check_personal_email(changes.get("personal_email", old["personal_email"]), changes.get("email", old["email"]))
 
     db.execute(
         text(f"UPDATE users SET {', '.join(f'{k} = :{k}' for k in changes)} WHERE id = :id"),
@@ -245,8 +231,10 @@ def edit_person(user_id: str, body: PersonUpdate, background: BackgroundTasks,
         released = _release_work(db, old, f"moved from {ROLE_LABEL[old['role']]} to {ROLE_LABEL[changes['role']]}",
                                  tickets=changes["role"] != "admin", hr_cases=old["role"] == "hr")
     db.commit()
+    # Before -> after for the audit log.
+    before_after = {k: [old[k], v] for k, v in changes.items()}
     log_action(str(current_user.id), "user_updated", "user", user_id,
-               {"name": old["name"], "changed": sorted(changes),
+               {"name": old["name"], "changed": sorted(changes), "changes": before_after,
                 **({"role": f"{old['role']} -> {changes['role']}"} if "role" in changes else {}),
                 "released_tickets": released["tickets"], "released_hr_cases": released["hr_cases"]})
     background.add_task(_tell_team, old, released)

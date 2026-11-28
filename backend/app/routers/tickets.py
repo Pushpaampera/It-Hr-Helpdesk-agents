@@ -42,11 +42,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import ticket_files
-from app.agents import password_reset
 from app.agents.ticketing import FINISHED, OVERDUE_SQL, SLA_HOURS, TEAM_LABEL, due_at, team_for
 from app.db import get_db
 from app.deps import get_current_user, require_roles
-from app.mock_apis import company_accounts, it_system
+from app.mock_apis import it_system, record_audit
 from app.models.user import User
 from app.notify import notify, notify_role
 
@@ -135,11 +134,21 @@ def _sla(row: dict) -> dict:
     return {"due_at": due, "overdue": overdue}
 
 
-def _event(db: Session, ticket_id: str, actor: User | str, type_: str, note: str | None, internal: bool = False) -> str:
-    """Adds a line to the ticket's history and returns its id."""
+# History lines whose note the system writes itself ("Assigned to Ivan IT.", "Priority changed
+# from low to high…"), so the audit log can repeat it. Every other note is someone's own words
+# (replies, staff notes, the resolution, questions to another team): the audit log records only
+# that it happened.
+_AUDIT_NOTE_TYPES = {"assigned", "priority_change", "follower_added", "follower_removed",
+                     "deadline_extended", "attachment_removed"}
+
+
+def _event(db: Session, ticket_id: str, actor: User | str, type_: str, note: str | None, internal: bool = False,
+           audit_note: str | None = None) -> str:
+    """Adds a line to the ticket's history and returns its id. The same line goes to the audit log,
+    in the same transaction. `audit_note` is what the audit log may show instead of `note`."""
     name = actor if isinstance(actor, str) else actor.name
     author_id = None if isinstance(actor, str) else str(actor.id)
-    return str(db.execute(
+    event_id = str(db.execute(
         text(
             """INSERT INTO ticket_events (ticket_id, actor, type, note, author_id, visibility)
                VALUES (:id, :actor, :type, :note, :author, :vis) RETURNING id"""
@@ -147,6 +156,10 @@ def _event(db: Session, ticket_id: str, actor: User | str, type_: str, note: str
         {"id": ticket_id, "actor": name, "type": type_, "note": note, "author": author_id,
          "vis": "internal" if internal else "public"},
     ).scalar_one())
+    shown = audit_note or (note if type_ in _AUDIT_NOTE_TYPES or isinstance(actor, str) else None)
+    record_audit(db, author_id, f"ticket_{type_}", "ticket", ticket_id,
+                 {"note": shown} if shown else {}, actor_name=name if isinstance(actor, str) else None)
+    return event_id
 
 
 def _clean(body: str | None, what: str) -> str:
@@ -443,11 +456,13 @@ def update_ticket(
                             f"{current_user.name} resolved it: {resolution}", exclude=str(current_user.id))
         elif req.status == "closed":
             sets.append("resolved_at = COALESCE(resolved_at, now())")
-            _event(db, ticket_id, current_user, "status_change", req.note or "Ticket closed.")
+            _event(db, ticket_id, current_user, "status_change", req.note or "Ticket closed.",
+                   audit_note="Ticket closed.")
         else:
             if ticket["status"] in FINISHED:
                 sets += ["resolved_at = NULL"]
-            _event(db, ticket_id, current_user, "status_change", req.note or f"Status changed to {req.status.replace('_', ' ')}.")
+            _event(db, ticket_id, current_user, "status_change", req.note or f"Status changed to {req.status.replace('_', ' ')}.",
+                   audit_note=f"Status changed to {req.status.replace('_', ' ')}.")
             if req.status == "in_progress":
                 background.add_task(
                     notify, requester, "ticket_update", f"{current_user.name} is working on {number}",
@@ -657,7 +672,7 @@ def extend_deadline(
     return _detail(db, ticket_id, current_user)
 
 
-# ---------- blocked password reset: IT support issues a temporary password ----------
+# ---------- can't sign in: IT support issues a temporary HelpDesk password ----------
 
 def _context(ticket: dict) -> dict:
     ctx = ticket.get("context") or {}
@@ -669,54 +684,43 @@ def _context(ticket: dict) -> dict:
     return ctx if isinstance(ctx, dict) else {}
 
 
-class TemporaryPasswordRequest(BaseModel):
-    # Which company account (see app/mock_apis/company_accounts.py); defaults to the one the
-    # ticket is about.
-    system: str | None = None
-
-
 @router.post("/{ticket_id}/temporary-password")
 def issue_temporary_password(
-    ticket_id: str, background: BackgroundTasks, req: TemporaryPasswordRequest | None = None,
+    ticket_id: str, background: BackgroundTasks,
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ):
-    """For a password ticket Tess opened (a blocked reset after 3 wrong codes, or one the assistant
-    couldn't verify): once IT support has confirmed it's really the person, this gives them a new
-    temporary password for one of their company accounts (valid 15 minutes, must be changed at
-    sign-in). It's returned ONCE, here, for IT support to pass on; it's never stored or written on
-    the ticket. Also lifts any block on self-service reset."""
+    """For a "can't sign in" ticket from the sign-in page (Forgot password? -> "I can't open my
+    email", app/routers/forgot_password.py): once IT support has confirmed it's really the person,
+    this gives them a temporary HelpDesk password (valid 15 minutes, must be changed at sign-in).
+    It's returned ONCE, here, for IT support to pass on; it's never stored or written on the ticket.
+    Other passwords (Outlook, Teams, Windows, Git...) are reset in those systems, not here."""
     if current_user.role not in ("it_support", "admin"):
         raise HTTPException(403, "Only IT support or an admin can reset a password")
     ticket = _load_ticket(db, ticket_id, current_user)
     if not _can_manage(ticket, current_user):
         raise HTTPException(403, "Only the team that owns this ticket can reset the password")
-    context = _context(ticket)
-    if context.get("kind") not in ("password_reset", "password_reset_blocked"):
-        raise HTTPException(400, "This ticket isn't about a password")
+    if _context(ticket).get("kind") != "helpdesk_password":
+        raise HTTPException(400, "This ticket isn't about a HelpDesk password")
     if ticket["status"] in FINISHED:
         raise HTTPException(409, "This ticket is already finished")
-    system = (req.system if req else None) or context.get("account") or "windows"
-    if system not in company_accounts.SYSTEMS:
-        raise HTTPException(400, f"Unknown account. Choose one of: {', '.join(company_accounts.SYSTEMS)}")
-    account = company_accounts.label(system)
-
     requester = str(ticket["user_id"])
-    issued = it_system.issue_temporary_password(requester, str(current_user.id), "it_support",
-                                                {"ticket": ticket["number"]}, system=system)
-    password_reset.lift_blocks_for_user(requester)
+    if requester == str(current_user.id):
+        raise HTTPException(400, "Someone else in IT support has to reset your own password")
+
+    issued = it_system.issue_temporary_password(requester, str(current_user.id), "it_support", {"ticket": ticket["number"]})
     _event(db, ticket_id, current_user, "internal_note",
-           f"{current_user.name} confirmed the employee's identity and issued a temporary {account} password "
+           f"{current_user.name} confirmed the employee's identity and issued a temporary HelpDesk password "
            "(valid 15 minutes, must be changed at sign-in). The password itself is not recorded.", internal=True)
     _event(db, ticket_id, current_user, "message",
-           f"{current_user.name} has reset your {account} password and will give you a temporary password directly. "
+           f"{current_user.name} has reset your HelpDesk password and will give you a temporary password directly. "
            "It works for 15 minutes, and you'll choose your own new password when you sign in.")
     db.execute(text("UPDATE tickets SET status = CASE WHEN status = 'open' THEN 'in_progress' ELSE status END, "
                     "assignee_id = COALESCE(assignee_id, :me) WHERE id = :id"),
                {"me": str(current_user.id), "id": ticket_id})
     db.commit()
     background.add_task(
-        notify, requester, "password_reset", f"Your {account} password was reset by IT support",
-        f"{current_user.name} from IT support reset your {account} password and will give you a temporary "
+        notify, requester, "password_reset", "Your HelpDesk password was reset by IT support",
+        f"{current_user.name} from IT support reset your HelpDesk password and will give you a temporary "
         "password directly. It works for 15 minutes and must be changed when you sign in. If you didn't ask "
         "for this, tell IT support right away.",
         _link(ticket_id), True,
@@ -724,7 +728,6 @@ def issue_temporary_password(
     return {
         "temporary_password": issued["temporary_password"],
         "expires_at": issued["expires_at"].isoformat(),
-        "system": system, "account": account,
         "ticket": _detail(db, ticket_id, current_user),
     }
 
@@ -946,7 +949,8 @@ def ask_team(
         {"id": ticket_id, "me": str(current_user.id), "role": req.target_role, "q": question},
     )
     team = TEAM_LABEL[req.target_role]
-    _event(db, ticket_id, current_user, "consult_asked", f"Asked {team}: {question}", internal=True)
+    _event(db, ticket_id, current_user, "consult_asked", f"Asked {team}: {question}", internal=True,
+           audit_note=f"Asked {team} for help.")
     # A question to the employee stays the visible "waiting on" (it's their turn to act); the
     # ticket moves to waiting on this team once they answer (see post_message).
     if ticket.get("waiting_on") == "employee":

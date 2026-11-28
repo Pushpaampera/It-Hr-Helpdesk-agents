@@ -57,7 +57,7 @@ def ensure_not_blocked(db: Session, email: str, ip: str) -> None:
         if seconds is not None and seconds > 0:
             wait = _wait_text(int(seconds))
             message = (f"Too many failed sign-in attempts for this account. Please wait {wait} and try again, "
-                       "or ask IT support to reset your password." if kind == "account" else
+                       "or choose Forgot password? to reset it." if kind == "account" else
                        f"Too many failed sign-in attempts from this device. Please wait {wait} and try again.")
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, message, headers={"Retry-After": str(int(seconds))})
 

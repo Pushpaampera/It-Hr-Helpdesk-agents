@@ -593,8 +593,7 @@ export function AdminHealth() {
             {audit.map((e) => (
               <li key={e.id} style={{ display: "flex", justifyContent: "space-between", gap: "var(--space-3)", padding: "var(--space-2) 0", borderBottom: "1px solid var(--border-subtle)", fontSize: "0.8125rem" }}>
                 <span>
-                  <strong>{e.actor_name ?? "System"}</strong> · {e.action.replace(/_/g, " ")}
-                  {e.target_type ? <span style={{ color: "var(--text-muted)" }}> on {e.target_type.replace(/_/g, " ")}</span> : null}
+                  <strong>{e.actor_name}</strong> · {e.text}
                 </span>
                 <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{timeAgo(e.ts)}</span>
               </li>

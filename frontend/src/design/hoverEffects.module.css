@@ -18,3 +18,24 @@
 .glowOnHover:hover {
   box-shadow: var(--shadow-panel-lift);
 }
+
+/* A whole row that is one link (Overview "Recent activity"): no underline, a soft tint on hover. */
+.rowLink {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  color: inherit;
+  text-decoration: none;
+  transition: background-color var(--duration-medium) var(--ease-standard);
+}
+
+.rowLink:hover {
+  background: var(--brand-tint);
+}
+
+/* High contrast has no tint, so the row's title is underlined on hover too. */
+.rowLink:hover .rowTitle {
+  text-decoration: underline;
+}

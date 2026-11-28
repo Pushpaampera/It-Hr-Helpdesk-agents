@@ -6,7 +6,127 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
-## RESUME HERE (2026-11-27, night, later): "Stop animations" fixed, NOT yet committed
+## 2026-11-28: phones / tablets: action buttons fixed, NOT yet committed
+- Screen sweep (224 page × size combinations): no sideways scrolling; Approve / Reject (Approvals,
+  HR Dashboard) and Run evaluation were cut off on phones. Fixed by letting the row wrap
+  (`Approvals.tsx`, `HrInsights.tsx`, `Evaluation.tsx`). 4 minor cut-offs left on purpose
+  (`docs/07_CHANGELOG.md`).
+- **Open**: to open the app on a phone / tablet at all, it must be reachable (`npm run dev -- --host`
+  on the same Wi-Fi, or hosting).
+
+## 2026-11-27 (night, last): agent names, landing card, HR / IT welcome, NOT yet committed
+- AI agents renamed (display only): Privacy Agent, Front Desk Agent, IT Support Agent, HR Support
+  Agent, Task Action Agent, Ticket Agent, Feedback Agent. Stored captions were updated (backup
+  `backups/db-before-agent-rename.dump`).
+- Landing "Ready to try it?" card removed; HR / IT support welcomes have no sample questions.
+- **Open**: the guides still mention "Atlas" (operator to decide); restart the backend.
+
+## 2026-11-27 (night, later): password help simplified, NOT yet committed
+- **Chat**: a forgotten password (Outlook / Teams / Windows / Git / portals) raises a high-priority
+  IT ticket (`agents/password_help.py`). Nothing is reset in the chat.
+- **Sign-in page**: **Forgot password?** (`/forgot-password`, `routers/forgot_password.py`) sends a
+  code to the work email, and the new password is set on that page. "Ask IT support" raises a
+  ticket, and IT uses **Issue temporary password** on it.
+- **Removed**: the Password Resets page, `routers/it_accounts.py`, `agents/password_reset.py`,
+  `mock_apis/company_accounts.py`, personal email, and `tests/test_password_reset.py` (replaced by
+  `tests/test_password_help.py`).
+- **Migration 0022 applied** (backup `backups/db-before-0022-password-help.dump`).
+- Test audit-log rows from 19:34–19:35 deleted (operator's OK).
+- **Next** (only if needed): the Microsoft 365 mailbox for real emails; hide the demo quick
+  sign-in.
+
+## 2026-11-27 (night): the assistant talks like a person, NOT yet committed
+- **New**: natural replies for everyday conversation (greetings with typos, ok / thanks /
+  compliments / sorry / lol / "are you there?" / "I need help" / feelings / "who made you"); the
+  decline greets back but still gives no outside facts; softer crisis wording reaches the urgent
+  private-HR reply. Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed**: `backend/app/agents/general_chat.py`, `backend/app/agents/hr_confidential.py`,
+  `backend/app/agents/graph.py` (`node_other_reply`), `backend/tests/test_understanding.py`, plus
+  `backend/tests/test_staff_assistant.py` / `test_audit_log.py` adjusted for migration 0022, and the docs.
+- **Note**: another session is rebuilding password help (migration 0022). Its files are its own.
+  The app servers were stopped at the time of the last check.
+
+## RESUME HERE (2026-11-27, evening, last): understanding messy wording + staff work help + Audit Log + Recent chats, NOT yet committed
+- **New (understanding, every role)**: stronger spelling (only non-English words, towards company
+  words; many chat short forms); best guess by meaning when the router can't place a message
+  (answer / "Did you mean" / polite out-of-scope only when truly unrelated); "my tickets" reply.
+  Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed (understanding)**: new `backend/app/agents/understand.py`,
+  `backend/tests/test_understanding.py`; edited `backend/app/agents/spelling.py`,
+  `backend/app/agents/graph.py`, `backend/app/agents/general_chat.py`,
+  `backend/app/agents/supervisor.py`, `backend/app/routers/staff_assistant.py`,
+  `backend/app/agents/staff_assistant.py` and the docs.
+- **Decided**: non-company questions are declined with a real AI model too (no general-knowledge
+  answers, no model call). `general_chat.general_answer` removed.
+
+## 2026-11-27 (evening): Staff work help in Ask the Assistant + Audit Log + Recent chats, NOT yet committed
+- **New (work help, inside Ask the Assistant, automatic; the separate page was removed at the
+  operator's request)**: second-level help for IT support / HR / admin; answers only from company guides, same-problem solved tickets, the ticket and the
+  person's records; every AI step quote-checked by the server. Employee assistant unchanged.
+  Details: `docs/07_CHANGELOG.md`, `docs/06_DECISIONS.md`.
+- **Not yet committed (Staff Assistant)**: new `backend/app/agents/staff_assistant.py`,
+  `backend/app/routers/staff_assistant.py`, `backend/tests/test_staff_assistant.py`,
+  `frontend/src/components/chat/staffAnswer.module.css`; edited `backend/app/main.py`,
+  `backend/app/audit_text.py`, `frontend/src/pages/dashboard/Assistant.tsx`,
+  `frontend/src/pages/dashboard/Tickets.tsx`, `frontend/src/components/chat/roleAssistant.ts`,
+  `frontend/src/components/chat/RoleSidePanel.tsx`, `frontend/src/api/types.ts` and the docs.
+  Plus the Audit Log and Recent chats files below.
+- **Tests**: 15 pass; 16 of 16 Chrome checks pass. No migration.
+- **Then**: "Your recent chats" on the IT / HR / admin Overviews (new
+  `frontend/src/components/dashboard/RecentChats.tsx`, edited `Overview.tsx`); a ticket chat
+  reopens with the ticket attached; "help with my tickets" gets a short how-to-ask reply. 9 of 9
+  Chrome checks passed.
+- **Ideas for later**: staff-only guides (deeper IT/HR runbooks employees never see) would make it
+  stronger; it uses the employee guides today, read in full.
+
+## 2026-11-27 (afternoon, last): Audit Log rebuilt + Recent chats, NOT yet committed
+- **New (Audit Log)**: plain sentences of who did what and when; now also records sign-ins,
+  failed sign-ins, sign-outs and every ticket action (never what people wrote); filters (search,
+  area, period, default last 7 days); Details; live every 15 s on page 1. The page guard now
+  works for every role. Migration 0021 applied (backup
+  `backups/db-before-audit-log-20261127-152347.dump`). Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed (Audit Log)**: new `backend/migrations/0021_audit_log_who_what.sql`,
+  `backend/app/audit_text.py`, `backend/tests/test_audit_log.py`; edited
+  `backend/app/mock_apis/__init__.py`, `backend/app/routers/{admin,auth,tickets}.py`,
+  `backend/app/agents/ticketing.py`, `frontend/src/pages/dashboard/AuditLog.tsx`,
+  `frontend/src/api/types.ts`, `frontend/src/components/dashboard/RoleOverviews.tsx`,
+  `frontend/src/components/RequireAuth.tsx`, `frontend/src/store/authStore.ts`,
+  `frontend/src/layouts/DashboardLayout.tsx`, `frontend/src/pages/ChangePassword.tsx` and the docs.
+  Plus the Recent chats files below.
+- **Tests**: 8 new; 149 passed in the related files; 20 of 20 Chrome checks passed, and axe was clean.
+- **Noticed, not changed**: the admin Overview is ~45 px too wide on a phone (it was already that way before this work).
+- **Then**: Details reorganised as Who · What · When · Where · Why, with before → after for
+  people changes and justifications for access requests (also edited `backend/app/routers/users.py`,
+  `backend/app/mock_apis/it_system.py`, `backend/app/routers/approvals.py`,
+  `backend/app/seed/generators/demo_data.py`). 10 audit tests pass.
+
+## 2026-11-27 (afternoon): Recent chats built, NOT yet committed
+- **New**: chats are named after their first question; both sides (the AI's answers too) are
+  saved; each person keeps their 10 most recent chats (the oldest is removed when a new one
+  starts; AI run records, costs, reports and tickets are never touched; a chat still waiting on
+  something is never removed); you can only write into your own chat. Employee Overview "Recent
+  activity" rows open the chat (or ticket); the Assistant reopens a chat with `?c=<id>` and has a
+  "New chat" button. The temporary password from a reset is never saved in chat history.
+  Details: `docs/07_CHANGELOG.md`.
+- **Migration 0020 applied to the dev DB** (dump first:
+  `backups/db-before-recent-chats-20261127-144628.dump`).
+- **Not yet committed**: new `backend/migrations/0020_recent_chats.sql`,
+  `backend/tests/test_recent_chats.py`; edited `backend/app/agents/{events,graph,runs_store}.py`,
+  `backend/app/routers/{chat,conversations}.py`, `frontend/src/api/{sse,types}.ts`,
+  `frontend/src/pages/dashboard/{Assistant,Overview}.tsx`,
+  `frontend/src/design/hoverEffects.module.css`, `CONVERSATIONS.md`, `HANDOFF.md`, `PROGRESS.md`
+  and `docs/02, 03, 04, 06, 07`.
+- **Committed since the last entry**: everything in the entries below (paused chats, CC,
+  resubmit, "Stop animations") is in `82e0176`. Their "NOT yet committed" notes are out of date.
+- **Tests**: 15 new passed; the 2 password-reset chat tests pass. 21 of 22 Chrome checks passed (the
+  22nd was a script mistake), and axe was clean. The full suite was not run, because it resets the demo data.
+- **Demo note**: the demo reset gives Emma 11 chats; her first new chat trims her to 10.
+- **Data**: the 7 old one-sided chats (from before answers were saved) were deleted at the
+  operator's request (backup `backups/db-before-removing-old-chats-20261127-151038.dump`).
+- **Next**: operator to try it and commit. Before company use (from the list below): hide demo
+  sign-in buttons, Microsoft 365 email, 30-question check, one full test run.
+
+## 2026-11-27 (night, later): "Stop animations" fixed (committed in `82e0176`)
 - **Fixed**: the "Stop animations" switch now also stops the framer-motion animations (page
   fades, cards sliding in) on every page; animations stay on by default.
   `frontend/src/store/uiStore.ts` only. 4 Chrome checks passed. Plus everything below.

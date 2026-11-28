@@ -1,8 +1,8 @@
-"""Atlas's leave request: collected step by step, sent to HR only after the person says yes.
+"""The Task Action Agent's leave request: collected step by step, sent to HR only after the person says yes.
 
   1. "i want to put a sicck leave tomorow, i have fever" -> spelling is fixed first
-     (app/agents/spelling.py), then Sage sends it straight to Atlas (HR, an action).
-  2. Atlas reads what it can: the type (sick / casual / annual / parental), the dates ("tomorrow",
+     (app/agents/spelling.py), then the Front Desk Agent sends it straight to the Task Action Agent (HR, an action).
+  2. The Task Action Agent reads what it can: the type (sick / casual / annual / parental), the dates ("tomorrow",
      "25 Nov", "1 Dec to 3 Dec", "monday", "next week", "for 2 days") and the reason ("because …",
      "for my sister's wedding", "I have fever").
   3. Anything missing is asked for, one question at a time, with one-click answers.
@@ -48,7 +48,7 @@ _UNWELL_TODAY = re.compile(
     r"(?:come|work|make it|attend)",
     re.IGNORECASE,
 )
-# Questions about leave, and other leave actions Atlas handles elsewhere.
+# Questions about leave, and other leave actions the Task Action Agent handles elsewhere.
 _NOT_A_REQUEST = re.compile(
     r"^\s*(?:how|what|why|which|where|who|when|is|are|does|do|did)\b"
     r"|\b(?:balance|how many|left|remaining|carry|policy|policies|cancel|withdraw|status of|approved\?)\b",
@@ -296,7 +296,7 @@ def read_confirm(message: str) -> str | None:
 
 
 def answers_open_step(step: str, message: str, today: date | None = None) -> bool:
-    """Does this message answer the question Atlas is waiting on (else it's a new question)?"""
+    """Does this message answer the question the Task Action Agent is waiting on (else it's a new question)?"""
     if is_cancel(message):
         return True
     if step == "type":
@@ -369,7 +369,7 @@ def next_missing(draft: dict) -> str:
     return "confirm"
 
 
-# ---------------------------------------------------------------- what Atlas says
+# ---------------------------------------------------------------- what the Task Action Agent says
 
 def fmt_day(d: date) -> str:
     return f"{d.strftime('%a')} {d.day} {d.strftime('%b %Y')}"

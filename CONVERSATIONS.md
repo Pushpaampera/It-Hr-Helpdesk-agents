@@ -11,6 +11,170 @@ Each entry: date · what was asked · what was done · decisions · open questio
 
 ---
 
+## 2026-11-28: Does it work on every screen?
+- **Asked**: does the project open properly on every device (mobile, laptop, desktop, tablet)?
+- **Found**: no sideways scrolling at any of 7 sizes, and the menu always reachable. But on phones,
+  Approve / Reject on Approvals (admin) and the HR Dashboard, and Run evaluation, were cut off.
+  4 more cut-offs were only cosmetic. Separately, other devices can't open the app yet (it only runs
+  on this computer).
+- **Operator**: "fix only what is necessary". Done: those 3 button rows now wrap on small screens.
+  The 4 cosmetic ones were left. Verified with the full sweep again.
+- **Also**: the backend had been stuck (an evaluation run started by someone at 20:11, then a stuck
+  reload). When the operator said "continue" both servers were off, so Claude started them.
+
+## 2026-11-27 (night, last): Landing card, HR / IT welcome, agent names
+- **Done** (operator's requests):
+  - Removed the landing page's "Ready to try it?" card.
+  - Removed the sample questions from HR's and IT support's Ask the Assistant welcome.
+  - Put Emma's password back to Demo@1234 (it changed when the operator tried Forgot password?).
+  - Deleted the test audit-log rows (OK given).
+  - **Renamed the AI agents** to plain job names: Privacy Agent, Front Desk Agent, IT Support
+    Agent, HR Support Agent, Task Action Agent, Ticket Agent (not in the operator's list; same
+    pattern), Feedback Agent. This covers code, the AI prompts, the landing page and stored
+    captions (backup first).
+- **Open**:
+  - The company guides still say "request it through Atlas" (11 passages). Should they say "through
+    the assistant"?
+  - The backend (`uvicorn --reload`) got stuck reloading after the edits and needs a restart
+    (Ctrl+C, start again).
+  - The employee welcome still has sample questions (kept).
+
+## 2026-11-27 (night, later): Password help simplified
+- **Asked**:
+  - If someone forgets a password (company email, Teams, Outlook, Git…), what really happens?
+  - The operator decided: different passwords exist for everything, so the assistant **raises a
+    ticket to IT support**. No personal emails.
+  - Forgot the **HelpDesk** password → a **Forgot password?** button on the sign-in page with a
+    code. If they can't open the inbox → a ticket.
+  - **Remove the Password Resets page and delete its code**, for every role.
+- **Done**:
+  - **Chat**: "forgot my X password" raises a high-priority IT ticket, asking which password first
+    if it isn't named.
+  - **Sign-in page**: Forgot password? sends a code to the work email, and the new password is set
+    on the same page. "Ask IT support" raises a ticket, and IT issues a temporary HelpDesk password
+    from it.
+  - **Removed**: the Password Resets page, the chat code reset, the mock company accounts and
+    personal email.
+  - **Migration 0022**, applied after a backup.
+  - **Checked**: 51 new tests, 182 passed in the related files, and 25 of 25 Chrome checks
+    (axe clean).
+- **Worked alongside** another Claude session (helpdesk-agent-6b, everyday conversation) on the
+  same repo; the two sessions agreed who edits which files.
+- **Open**:
+  - The operator will try it and commit.
+  - The test audit-log rows from 19:34–19:35 were deleted with the operator's OK (217 left by
+    then; the other session's tests had already removed some).
+  - For real use, emails (codes) need the Microsoft 365 mailbox (still pending).
+
+## 2026-11-27 (night): The bot talks like a person
+- **Asked**: the bot should still greet and chat naturally like a good assistant. The only rule is
+  no answers from outside the company.
+- **Done**: warm, personal replies for everyday conversation (helo / gud morning, ok, thanks, great
+  job, lol, sorry, "are you there?", "I need help", "I had a bad day", "who made you", yes / no).
+  "Hi, what's the capital of France?" gets "Hi Zara! That's outside what I can answer here…" (no
+  outside facts). "I feel like giving up" now gets the urgent private-HR reply; "giving up on this
+  printer" doesn't. 102 tests passed.
+- **Also**: another Claude session (helpdesk-agent-69) is rebuilding password help in parallel
+  (migration 0022, files of its own). Agreed by message: each leaves the other's files alone. My
+  staff / audit tests were adjusted for 0022. The app servers were stopped during my last check, so
+  the browser check was skipped.
+- **Cleaned up**: test leftovers (Emma's test runs, an approval, notices). Emma's 2 demo chats
+  pushed out by a test were restored again.
+
+## 2026-11-27 (evening, later): The bot understands messy wording
+- **Asked**: people misspell and phrase things their own way. The bot should understand or predict
+  and answer, not say "I can't answer" for everything. Only outside-the-company questions may be
+  declined. For everyone's bot, employees included.
+- **Done**:
+  - Stronger spelling: only non-English words get fixed, only towards company words, plus chat
+    short forms.
+  - When the router can't place a message, the bot predicts by meaning. It answers ("my acount is
+    lockd", "mail box full", "second screen not showing dock"), offers "Did you mean…?" choices,
+    or, only for truly unrelated things ("capital of France"), gives a polite reply saying what it
+    can help with.
+  - "My tickets" gets a helpful reply.
+  - Staff work questions get the same spelling help.
+  - 25 new tests passed, and the browser checks passed.
+- **Incident**: an old test and my browser check started chats as demo people, and the 10-chat
+  rule removed one oldest chat each for Emma and Priya. Both were restored from the backup. Browser
+  checks now use a throwaway user.
+- **Decided**: yes, decline non-company questions with a real AI model too. Done: no model call,
+  same polite reply in both modes. Tested.
+
+## 2026-11-27 (evening): Staff Assistant
+- **Asked**: a more advanced assistant for IT / HR / admin, to help them solve what the employee
+  assistant couldn't, including doubts about a ticket. Not work lists or deadlines. Conditions:
+  don't change the employee assistant; no outside information (no ChatGPT / Google knowledge);
+  write the prompt carefully; build very carefully.
+- **Done**: a Staff Assistant inside every ticket (for the team working it) and on its own page.
+  It answers only from company guides (read in full), past tickets solved for the same problem,
+  the ticket (what was tried) and the person's records. Every AI step needs an exact quote that
+  the server checks, or it's dropped. When nothing relevant exists, the model isn't called. 9
+  tests passed, 16 of 16 Chrome checks passed. Tried with the real model too: invented steps were
+  caught and removed, and an "ignore your rules" ticket was ignored.
+- **Note**: the app runs in mock mode, so answers are built from the data directly. The real
+  model works when mock mode is off.
+- **Follow-up**: the operator didn't want a separate page: "add it directly to the bot". They
+  chose **automatic**. Now staff just use Ask the Assistant: a ticket number, an employee's
+  problem or a follow-up gets work help, and their own questions get the normal assistant. The
+  page and panel were removed, and the ticket links to the chat with the ticket attached. Fixed
+  along the way: follow-ups lost the ticket, and the wrong guide was ranked first. 14 tests and 16
+  of 16 Chrome checks passed.
+- **Follow-up**: staff need their recent chats too, and to continue them. Added "Your recent
+  chats" to the IT / HR / admin Overviews ("Ticket help" tag). A ticket chat reopens with the
+  ticket attached. The operator's "can u help with my tickts akso" now counts as work and gets a
+  short how-to-ask reply. 9 of 9 Chrome checks passed.
+- **Incident**: a test of mine started a chat as Emma, and the 10-chat rule removed her oldest demo
+  chat. It was restored from the backup and the test fixed.
+- **Open**: the operator will try it and commit. Possible next step: staff-only guides.
+
+## 2026-11-27 (later): Audit Log rebuilt
+- **Asked**: an audit log that's dynamic and shows who, what and when, simple and professional,
+  built carefully.
+- **Operator chose**: record **ticket actions**, **sign-ins** and **failed sign-ins**; keep it on
+  one page, up to date (auto-refresh), and not heavy.
+- **Done**: plain sentences ("Hannah HR · Approved Aiden Ramirez's casual leave, 25 Nov 2026 (1
+  day)"), with who + role, area and Details. It now records sign-ins, failed sign-ins, sign-outs
+  and every ticket action (never what people wrote). Filters: search, area, period (default 7
+  days). Live every 15 s on page 1. Migration 0021 was applied after a backup. 8 new tests
+  passed, 149 passed in the related files, and 20 of 20 Chrome checks passed.
+- **Found and fixed along the way**: removing a person with audit entries failed; and employees
+  / HR could open admin pages' empty frames by typing the address (the guard was IT-support only).
+- **Noticed, not changed**: the admin Overview is a little too wide on a phone (it was already that way).
+- **Follow-up** (screenshot): Details wasn't what the operator wanted. It must answer who, what,
+  when, where and why. Rebuilt as those five sections. People changes now keep before → after,
+  and access requests keep their justification. Old people changes say their values weren't recorded.
+- **Open**: the operator will try it and commit.
+
+## 2026-11-27: Service catalog and forms not needed; recent chats built
+- **Decided**: Don't bring over Request Hub's service catalog or dynamic forms (or its local
+  drafts). In Helpdesk, people raise requests by talking to the AI assistant, not by filling in
+  forms.
+- **Asked** (with a screenshot): the employee Overview's "Recent activity" listed every chat as
+  "New conversation", which was useless. Make it useful, keep only recent chats (not every chat
+  forever, for load), and make it work for every role, carefully.
+- **Operator chose**: keep **10** chats; save the **AI's answers too**; show the list **only
+  where "Recent activity" already is** (employee Overview).
+- **Done**: chats are named after the first question, both sides are saved, the last 10 are kept,
+  Overview rows open the chat or ticket, and the Assistant can reopen a chat (`?c=`) and has a
+  "New chat" button. Migration 0020 was applied (dump first). 15 new tests passed, and 21 of 22
+  Chrome checks passed (the other was a script mistake). Details: `docs/07_CHANGELOG.md`, `docs/06_DECISIONS.md`.
+- **Found and fixed along the way**:
+  - deleting a chat would have wiped (or failed on) the AI run records behind Costs and Reports;
+  - the AI's answers were never saved;
+  - anyone could post into another person's chat;
+  - saving answers would have stored the temporary password from a reset. Caught by an existing
+    test; it's now kept out.
+- **Side note**: `uvicorn --reload` got stuck after the backend edits (waiting on an open chat
+  stream). Claude nudged the worker, and only the worker restarted. If it happens again, Ctrl+C
+  in the backend terminal and start it again.
+- **Follow-up** (screenshot of an old chat showing only Emma's side): the AI's replies were never
+  stored before today, so they can't be brought back. The operator chose to **delete the 7
+  one-sided old chats**. Done, after a backup; runs, tickets and costs untouched.
+- **Open**: the operator will try it and commit. Next feature not chosen.
+
+---
+
 ## Ongoing context
 
 ### Request Hub integration

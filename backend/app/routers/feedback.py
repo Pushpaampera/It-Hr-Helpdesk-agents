@@ -1,4 +1,4 @@
-"""POST /api/feedback — submits a rating for a run; Finn computes the LinUCB reward and
+"""POST /api/feedback — submits a rating for a run; the Feedback Agent computes the LinUCB reward and
 updates the bandit. Phase 4: the caller must be the run's own user (or admin)."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel

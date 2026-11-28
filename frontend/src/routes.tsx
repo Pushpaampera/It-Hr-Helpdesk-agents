@@ -4,6 +4,7 @@ import RequireAuth from "./components/RequireAuth";
 import DashboardLayout from "./layouts/DashboardLayout";
 import Landing from "./pages/Landing";
 import ChangePassword from "./pages/ChangePassword";
+import ForgotPassword from "./pages/ForgotPassword";
 import Login from "./pages/Login";
 import Approvals from "./pages/dashboard/Approvals";
 import Assistant from "./pages/dashboard/Assistant";
@@ -16,7 +17,6 @@ import KnowledgeBase from "./pages/dashboard/KnowledgeBase";
 import MyRequests from "./pages/dashboard/MyRequests";
 import People from "./pages/dashboard/People";
 import Overview from "./pages/dashboard/Overview";
-import PasswordResets from "./pages/dashboard/PasswordResets";
 import ReinforcementLab from "./pages/dashboard/ReinforcementLab";
 import Reports from "./pages/dashboard/Reports";
 import Tickets from "./pages/dashboard/Tickets";
@@ -34,6 +34,7 @@ export default function AppRoutes() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<Login />} />
       <Route path="/change-password" element={<ChangePassword />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route element={<RequireAuth />}>
         <Route path="/app" element={<DashboardLayout />}>
           <Route index element={<Navigate to="overview" replace />} />
@@ -41,7 +42,6 @@ export default function AppRoutes() {
           <Route path="assistant" element={<Assistant />} />
           <Route path="tickets" element={<Tickets />} />
           <Route path="my-requests" element={<MyRequests />} />
-          <Route path="password-resets" element={<PasswordResets />} />
           <Route path="hr-support" element={<TalkToHr />} />
           <Route path="hr-cases" element={<HrCases />} />
           <Route path="people" element={<People />} />

@@ -218,8 +218,8 @@ export default function HrInsights() {
           {pending.map((r) => (
             <motion.div key={r.id} variants={fadeUp}>
             <Panel className={hover.liftOnHover} style={{ padding: "var(--space-4) var(--space-5)" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
-                <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)", flexWrap: "wrap" }}>
+                <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                   <div style={{ fontSize: "0.8125rem", marginBottom: 4 }}>
                     <strong>{r.user_name}</strong> ({r.department}) — <Badge label={r.leave_type} tone="info" />
                   </div>

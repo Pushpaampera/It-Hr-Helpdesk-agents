@@ -75,13 +75,13 @@
   --role-hr: var(--role-admin);
 
   /* Agents — one colour for all seven (name + initial identify them) */
-  --agent-supervisor: #9c369a; /* Sage */
-  --agent-it_support: #9c369a; /* Iris */
-  --agent-hr_policy: #9c369a; /* Hana */
-  --agent-action: #9c369a; /* Atlas */
-  --agent-ticketing: #9c369a; /* Tess */
-  --agent-feedback: #9c369a; /* Finn */
-  --agent-guard: #9c369a; /* Gus */
+  --agent-supervisor: #9c369a; /* the Front Desk Agent */
+  --agent-it_support: #9c369a; /* the IT Support Agent */
+  --agent-hr_policy: #9c369a; /* the HR Support Agent */
+  --agent-action: #9c369a; /* the Task Action Agent */
+  --agent-ticketing: #9c369a; /* the Ticket Agent */
+  --agent-feedback: #9c369a; /* the Feedback Agent */
+  --agent-guard: #9c369a; /* the Privacy Agent */
   --agent-knowledge: #9c369a;
 
   /* Agent badge — every AI agent is a rounded square (people are circles) in a navy→magenta

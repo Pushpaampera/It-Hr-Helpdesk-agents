@@ -13,7 +13,7 @@ import AgentAvatar from "../ui/AgentAvatar";
 import Panel from "../ui/Panel";
 
 // `id` is a locally-generated key, not the backend's `seq` — a node that re-executes on
-// approval resume (e.g. Atlas re-emitting "deciding what action to take") legitimately produces
+// approval resume (e.g. The Task Action Agent re-emitting "deciding what action to take") legitimately produces
 // two real entries, but they're appended from two separate SSE events arriving at different
 // times, not guaranteed distinguishable by sequence number alone across that pause/resume
 // boundary. Caught via a live screenshot showing a duplicate-React-key warning.
@@ -41,7 +41,7 @@ export default function AgentActivityPanel({ activeAgent, captions, agentStates 
       <div style={{ padding: "var(--space-4)", borderBottom: "1px solid var(--border-subtle)" }}>
         <h2 style={{ fontSize: "1rem" }}>What the AI agents are doing</h2>
         <p style={{ fontSize: "0.8125rem", marginTop: 2 }}>
-          {activeAgent && isAgentKey(activeAgent) ? `${AGENTS[activeAgent].name} is working…` : "Idle — ask a question to get started"}
+          {activeAgent && isAgentKey(activeAgent) ? `The ${AGENTS[activeAgent].name} is working…` : "Idle — ask a question to get started"}
         </p>
       </div>
 

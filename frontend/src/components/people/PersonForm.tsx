@@ -19,13 +19,13 @@ const errorStyle = { color: "var(--danger)", fontWeight: 600, fontSize: "0.875re
 
 export const ROLE_OPTIONS: { value: Role; label: string; hint: string }[] = [
   { value: "employee", label: "Employee", hint: "Uses the assistant, raises tickets and HR cases." },
-  { value: "it_support", label: "IT support", hint: "Works IT tickets, resets passwords, manages IT policies." },
+  { value: "it_support", label: "IT support", hint: "Works IT tickets (including forgotten passwords), manages IT policies." },
   { value: "hr", label: "HR", hint: "Approves leave, works HR tickets and private cases, manages HR policies." },
   { value: "admin", label: "Admin", hint: "Everything, including People, approvals and the AI tools." },
 ];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-type Fields = { name: string; email: string; role: Role | ""; department: string; title: string; personal_email: string };
+type Fields = { name: string; email: string; role: Role | ""; department: string; title: string };
 type Errors = Partial<Record<keyof Fields, string>>;
 
 type PersonFormProps = {
@@ -47,7 +47,7 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
   const ids = useId();
   const initial: Fields = {
     name: person?.name ?? "", email: person?.email ?? "", role: person?.role ?? "",
-    department: person?.department ?? "", title: person?.title ?? "", personal_email: person?.personal_email ?? "",
+    department: person?.department ?? "", title: person?.title ?? "",
   };
   const [fields, setFields] = useState<Fields>(initial);
   const [errors, setErrors] = useState<Errors>({});
@@ -66,10 +66,6 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
     if (!EMAIL_RE.test(fields.email.trim())) found.email = "Enter their work email, like name@company.com.";
     if (!fields.role) found.role = "Choose what they do.";
     if (fields.department.trim().length < 2) found.department = "Choose a department or type a new one.";
-    const personal = fields.personal_email.trim();
-    if (personal && !EMAIL_RE.test(personal)) found.personal_email = "That doesn't look like an email address.";
-    else if (personal && personal.toLowerCase() === fields.email.trim().toLowerCase())
-      found.personal_email = "Use a personal address, not their work email.";
     return found;
   }
 
@@ -82,13 +78,13 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
     setSaving(true);
     try {
       if (person) {
-        const body: Record<string, string | null> = {};
-        for (const key of changed) body[key] = key === "personal_email" ? fields.personal_email.trim() || null : fields[key].trim();
+        const body: Record<string, string> = {};
+        for (const key of changed) body[key] = fields[key].trim();
         onSaved?.(await apiPatch<PersonChanged>(`/admin/users/${person.id}`, body));
       } else {
         onCreated?.(await apiPost<PersonCreated>("/admin/users", {
           name: fields.name.trim(), email: fields.email.trim(), role: fields.role, department: fields.department.trim(),
-          title: fields.title.trim(), personal_email: fields.personal_email.trim() || null,
+          title: fields.title.trim(),
         }));
       }
     } catch (err) {
@@ -153,15 +149,6 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
           {fieldError("department")}
         </div>
         <TextField label="Job title" value={fields.title} onChange={(e) => set("title")(e.target.value)} maxLength={120} autoComplete="off" />
-      </div>
-
-      <div style={{ display: "grid", gap: "var(--space-2)" }}>
-        <TextField label="Personal email (optional)" type="email" value={fields.personal_email}
-          onChange={(e) => set("personal_email")(e.target.value)} maxLength={200} error={errors.personal_email}
-          autoComplete="off" {...(errors.personal_email ? {} : { "aria-describedby": `${ids}-personal-hint` })} />
-        <span id={`${ids}-personal-hint`} style={hintStyle}>
-          Where the reset code goes if they ever forget their work email password.
-        </span>
       </div>
 
       {saveError && <p role="alert" style={{ ...errorStyle, margin: 0 }}>{saveError}</p>}

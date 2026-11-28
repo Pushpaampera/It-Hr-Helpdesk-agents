@@ -1,5 +1,5 @@
 """Leave requests in the assistant (app/agents/leave_request.py) and forgiving spelling
-(app/agents/spelling.py): Atlas understands typos, reads the type / dates / reason from the
+(app/agents/spelling.py): The Task Action Agent understands typos, reads the type / dates / reason from the
 message, asks for what's missing, shows a summary and only sends the request to HR after a "yes";
 HR then approves or rejects it on the HR Dashboard and the employee is told.
 

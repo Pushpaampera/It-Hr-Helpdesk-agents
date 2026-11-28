@@ -12,11 +12,12 @@ the manager-only Team page was removed on 2026-11-20 — see `docs/07_CHANGELOG.
 - **employee** — asks the AI Assistant questions (answers, leave requests, password help,
   payslips, access requests), follows their own tickets, Talk to HR for private matters. Sees
   only their own data.
-- **it_support** — works IT / General tickets the AI couldn't solve, resets company account
-  passwords (Password Resets page), and uses the assistant and Talk to HR for their own needs.
+- **it_support** — works IT / General tickets the AI couldn't solve (including forgotten passwords:
+  they reset those in each system's own tools, and issue a temporary HelpDesk password from a
+  "can't sign in" ticket), and uses the assistant and Talk to HR for their own needs.
 - **hr** — HR Dashboard (leave approvals, who's away), HR tickets, Private Cases (HR only, not
   even admin), Company Policies.
-- **admin** — decides access requests (Approvals), Password Resets, Company Policies, Control
+- **admin** — decides access requests (Approvals), People, Company Policies, Control
   Room, Reinforcement Lab, Evaluation, Costs, Audit Log; answers IT/HR questions on tickets.
 
 The sidebar per role is `frontend/src/layouts/navItems.ts`.
@@ -36,13 +37,13 @@ Every role lands on Overview after signing in; each role has its own Overview.
 ## Agent list (internal name → friendly name shown to the audience, model)
 | Internal | Friendly name / job | Model |
 |----------|---------------------|-------|
-| Supervisor | **Sage**, the Request Router | Groq `llama-3.1-8b-instant` |
-| Guard | **Gus**, the Privacy Guardian | rules engine, no LLM |
-| IT Support | **Iris**, the IT Specialist | Gemini Flash-Lite |
-| HR Policy | **Hana**, the HR Policy Expert | Gemini Flash-Lite |
-| Action Agent | **Atlas**, the Task Doer (also step-by-step leave requests, password help, payslips: `leave_request.py`, `password_reset.py`, `payslip.py`) | Groq `openai/gpt-oss-20b` (tool calling) |
-| Ticketing | **Tess**, the Case Handler | Groq `openai/gpt-oss-20b` |
-| Feedback | **Finn**, the Quality Keeper | rules + bandit update, no LLM call |
+| Supervisor | **Front Desk Agent** | Groq `llama-3.1-8b-instant` |
+| Guard | **Privacy Agent** | rules engine, no LLM |
+| IT Support | **IT Support Agent** | Gemini Flash-Lite |
+| HR Policy | **HR Support Agent** | Gemini Flash-Lite |
+| Action Agent | **Task Action Agent** (also step-by-step leave requests, password help (an IT ticket), payslips: `leave_request.py`, `password_help.py`, `payslip.py`) | Groq `openai/gpt-oss-20b` (tool calling) |
+| Ticketing | **Ticket Agent** | Groq `openai/gpt-oss-20b` |
+| Feedback | **Feedback Agent** | rules + bandit update, no LLM call |
 
 All LLM calls route through `backend/app/agents/llm.py`: retries, fallback between providers,
 token/latency accounting, and `LLM_MOCK_MODE` support for deterministic offline demos.

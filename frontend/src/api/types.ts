@@ -82,11 +82,20 @@ export type TicketSummary = {
 // GET /api/conversations
 export type ConversationSummary = {
   id: string;
+  /** Named after the person's first question. */
   title: string;
   status: string;
   created_at: string;
+  /** The newest message's time (or created_at when there are none). The list is sorted by it. */
+  last_activity_at: string;
   last_message: string | null;
+  /** The assistant's latest message: what the Overview previews. */
+  last_reply: string | null;
   message_count: number;
+  /** The chat ended in a support ticket. */
+  has_ticket: boolean;
+  /** Staff got help with their work (a ticket or an employee's problem) in this chat. */
+  work_help?: boolean;
 };
 
 // POST /api/conversations
@@ -96,6 +105,35 @@ export type Conversation = {
   title: string;
   status: string;
   created_at: string;
+};
+
+// GET /api/conversations/{id}
+export type StoredMessage = {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  routed_to: string | null;
+  sources: ChatSource[];
+  created_at: string;
+};
+export type ConversationDetail = { conversation: Conversation; messages: StoredMessage[] };
+
+// POST /api/staff-assistant/ask: second-level help for IT support, HR and admins
+export type StaffSource = { label: string; kind: "guide" | "solved_ticket" | "ticket"; title: string; id: string; dept?: string };
+export type StaffAnswer = {
+  /** Markdown. Every step ends with its label ([G1], [S1], [T], [P]) and, when written by the AI,
+   * is followed by the exact words it is based on (checked by the server). */
+  answer: string;
+  /** Only the guides / past tickets the answer actually uses. */
+  sources: StaffSource[];
+  grounded: boolean;
+  /** False when the company's data had nothing on this. */
+  found: boolean;
+  /** AI suggestions left out because they weren't backed by a source. */
+  dropped?: number;
+  used: { guides: number; solved_tickets: number; ticket: boolean; records: boolean };
+  model?: string;
+  dept: "IT" | "HR" | null;
 };
 
 // POST /api/chat/stream — SSE event schema, see docs/01_ARCHITECTURE.md.
@@ -154,8 +192,8 @@ export type FinalEventPayload = {
   route: string | null;
   resolved: boolean;
   ticket_number: string | null;
-  /** Who wrote the answer when it isn't the route's specialist ("action" = Atlas for a password
-   * reset, "ticketing" = Tess when a blocked reset became a ticket). */
+  /** Who wrote the answer when it isn't the route's specialist ("action" = the Task Action Agent for a password
+   * reset, "ticketing" = the Ticket Agent when a blocked reset became a ticket). */
   agent?: string | null;
   /** Set when the message was a private HR matter (complaint, conflict, personal issue): the
    * chat shows a "Talk to HR privately" card instead of handling it. */
@@ -176,22 +214,19 @@ export type ConfirmationRequiredEventPayload = {
   gate: ConfirmationGate;
   sources: ChatSource[];
   caption: string;
-  /** Who is asking ("action" = Atlas during a password reset); null leaves it to the route. */
+  /** Who is asking ("action" = the Task Action Agent, e.g. "which password?"); null leaves it to the route. */
   agent?: string | null;
   /** One-click answers, e.g. the accounts for "which password did you forget?". */
   options?: string[];
   ts: string;
 };
 
-/** resolution_confirm / ticket_offer / password_reset_consent take a yes or no;
- * password_reset_system asks which company account (options); password_reset_code waits for the
- * 6-digit code from the person's email. */
+/** resolution_confirm / ticket_offer take a yes or no; password_help_account asks which password
+ * the person forgot (options), before the assistant raises an IT ticket for it. */
 export type ConfirmationGate =
   | "resolution_confirm"
   | "ticket_offer"
-  | "password_reset_system"
-  | "password_reset_consent"
-  | "password_reset_code"
+  | "password_help_account"
   | "leave_type"
   | "leave_dates"
   | "leave_reason"
@@ -252,11 +287,15 @@ export type TicketDetail = {
     /** What the AI tried before handing over (staff only). */
     context?: {
       original_question?: string; summary_note?: string; route?: string; sources?: { title?: string; source_name?: string }[];
-      /** "password_reset_blocked" (3 wrong reset codes) or "password_reset" (the assistant couldn't
-       * verify the person): IT support can issue a temporary password from the ticket. */
+      /** "password_help": a forgotten password the assistant raised (IT resets it in that system).
+       * "helpdesk_password": "can't sign in" from the sign-in page: IT support can issue a temporary
+       * HelpDesk password from the ticket. */
       kind?: string;
-      /** Which company account the password ticket is about (windows / email / payroll / hr_portal). */
+      /** For "password_help": which password (microsoft / windows / git / payroll / hr_portal / other). */
       account?: string;
+      account_label?: string;
+      /** "sign_in_page" when it was asked for without signing in. */
+      source?: string;
     };
   };
   events: TicketEvent[];
@@ -433,7 +472,6 @@ export type ManagedPerson = {
   id: string;
   name: string;
   email: string;
-  personal_email: string | null;
   role: Role;
   department: string;
   title: string;
@@ -537,16 +575,40 @@ export type Paged<T> = {
 };
 
 // GET /api/admin/audit-log, /api/admin/audit-log/paged, /api/admin/audit-log/actions (admin)
+// GET /api/admin/audit-log(/paged): who did what, and when (backend/app/audit_text.py)
 export type AuditLogEntry = {
   id: string;
+  ts: string;
   actor_id: string | null;
-  actor_name: string | null;
+  /** As they were at the time; "HelpDesk (automatic)" when the system did it. */
+  actor_name: string;
+  /** "Employee", "IT support", "HR", "Admin"; null for the system or the AI. */
+  actor_role: string | null;
   action: string;
+  category: string;
+  category_label: string;
   target_type: string;
   target_id: string | null;
-  detail: Record<string, unknown>;
-  ts: string;
+  /** What it affected: "TCK-1008 · My monitor…", "Emma Employee", "Priya Sharma's read access to Power BI". */
+  target_label: string | null;
+  /** The sentence, without the subject: "Approved Emma Employee's annual leave, 22 Nov 2026 (1 day)". */
+  text: string;
+  /** An optional second line. */
+  note: string | null;
+  tone: "success" | "danger" | "neutral";
+  /** Details: who's email (current), where it happened, why (the reason given or the cause). */
+  actor_email: string | null;
+  where: string;
+  why: string | null;
+  /** Before → after (people changes). */
+  changes: { field: string; before: string; after: string }[];
+  /** Says why old / new values are missing, when they are. */
+  changes_missing: string | null;
+  /** [label, value] pairs the entry also knows (private words already removed by the server). */
+  facts: [string, string][];
+  ip: string | null;
 };
+export type AuditCategory = { key: string; label: string };
 
 // ---------- Confidential HR cases (/api/hr-cases) ----------
 // Visible only to the employee who raised the case and to HR. Never to IT support or admins.
@@ -619,37 +681,11 @@ export type NotificationList = { unread_count: number; items: AppNotification[] 
 export type EmailPreference = "important" | "all" | "off";
 export type NotificationPreferences = { email: EmailPreference; email_available: boolean };
 
-// POST /api/tickets/{id}/temporary-password (IT support, blocked password reset tickets)
-export type TemporaryPasswordResponse = {
-  temporary_password: string; expires_at: string; system: string; account: string; ticket: TicketDetail;
-};
+// POST /api/tickets/{id}/temporary-password (IT support, "can't sign in" tickets from the sign-in page)
+export type TemporaryPasswordResponse = { temporary_password: string; expires_at: string; ticket: TicketDetail };
 
-// GET /api/it/accounts (IT support / admin: Password Resets page)
-export type CompanySystem = "windows" | "email" | "payroll" | "hr_portal";
-export type CompanyAccount = {
-  system: CompanySystem;
-  label: string;
-  username: string | null;
-  must_change_password: boolean;
-  temp_password_expires_at: string | null;
-};
-export type AccountPerson = {
-  id: string;
-  name: string;
-  email: string;
-  role: Role;
-  department: string;
-  is_active: boolean;
-  /** Masked (e.g. "em•••@example.com"); where the code goes for a forgotten work email password. */
-  personal_email: string | null;
-  reset_blocked: boolean;
-  blocked_ticket: string | null;
-  accounts: CompanyAccount[];
-};
-export type AccountsResponse = { people: AccountPerson[]; systems: { system: CompanySystem; label: string }[] };
-export type AccountResetResponse = {
-  temporary_password: string; expires_at: string; system: CompanySystem; account: string; person: AccountPerson;
-};
+// POST /api/auth/forgot-password and /it-help (no sign-in): the same reply whatever the email
+export type ForgotPasswordReply = { message: string };
 
 // GET /api/reports/summary | /monthly | /breakdown (hr/admin; HR always gets HR data only)
 export type ReportTeam = "all" | "it" | "hr";

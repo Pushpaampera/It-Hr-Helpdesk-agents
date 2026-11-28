@@ -15,21 +15,42 @@ id (uuid pk) · name · email (unique) · password_hash · role · department ·
 (fk users) · avatar_seed · is_active (bool) · created_at. Indexes: `manager_id`, `role`.
 **Role values are now `employee|it_support|hr|admin`** (migration `0007_it_support_role.sql`
 replaced `manager`). Later columns: `email_notifications` (`0006`), `must_change_password` and
-`temp_password_expires_at` (`0009`), `personal_email` (`0010`). Seed count today: **6**
+`temp_password_expires_at` (`0009`); `personal_email` (`0010`) was dropped in `0022`. Seed count today: **6**
 hand-written demo people from `seed/generators/demo_data.py` (`poetry run reset-demo`): 3
 employees, 1 IT support, 1 HR, 1 admin, password `Demo@1234` (bcrypt-hashed). The original
 48-person random seed described elsewhere in this file is historical.
 
 > **Note (2026-11-23):** this file documents the Phase 1 schema (`0001_init.sql`) in detail.
-> Migrations `0002`–`0019` added to it; read each `backend/migrations/*.sql` file and its
+> Migrations `0002`–`0022` added to it; read each `backend/migrations/*.sql` file and its
 > `docs/07_CHANGELOG.md` entry for those changes: `0002` confirmation status, `0003` leave undo,
 > `0004` HR cases, `0005` notifications, `0006` email preferences, `0007`/`0008` IT support role,
 > `0009` password reset, `0010` company accounts, `0011` realistic access examples, `0012` leave
-> drafts, `0013` policy management, `0014` sign-in throttling, `0015` ticket files, `0016` ticket deadlines, `0017` paused chats, `0018` ticket followers, `0019` resubmitted access requests (all below).
+> drafts, `0013` policy management, `0014` sign-in throttling, `0015` ticket files, `0016` ticket deadlines, `0017` paused chats, `0018` ticket followers, `0019` resubmitted access requests, `0020` recent chats, `0021` audit log who / what, `0022` password help (all below).
+
+### `sign_in_codes` and `password_help_requests` (migration `0022`, 2026-11-27)
+"Forgot password?" on the sign-in page (`routers/forgot_password.py`). The same migration dropped
+`company_accounts`, `password_resets` (the chat's old code-verified reset) and `users.personal_email`.
+- `sign_in_codes`: id · user_id (fk users, cascade) · code_hash (keyed HMAC; NULL once used,
+  replaced, expired-and-tried or after 5 wrong tries) · expires_at (10 min) · attempts · used_at ·
+  created_at. Index `(user_id, created_at DESC)`.
+- `password_help_requests`: id · email (as typed, lower-case) · ip · kind (`code` | `it_help`) ·
+  created_at. One row per press, for every email typed (with or without an account), so the limits
+  never reveal which accounts exist. Rows older than a day are deleted as new ones arrive.
+- Tickets from this flow: `context.kind = 'helpdesk_password'`, `context.source = 'sign_in_page'`,
+  `run_id` NULL. Tickets the chat raises for a forgotten password: `context.kind = 'password_help'`,
+  `context.account` (microsoft / windows / git / payroll / hr_portal / other).
 
 ### `audit_log`
-id · actor_id (fk users) · action · target_type · target_id · detail (jsonb) · ip · ts ·
-created_at. Indexes: `actor_id`, `ts`.
+id · actor_id (fk users, **set null** since `0021`) · actor_name · actor_role · action · category ·
+target_type · target_id · target_label · detail (jsonb) · ip · ts · created_at. Indexes:
+`actor_id`, `ts`, `(category, ts desc)`.
+Since migration `0021`, a `BEFORE INSERT` trigger (`audit_log_fill`) fills `actor_name` /
+`actor_role` from `users`, `category` from `audit_category(action)` (`sign_in`, `passwords`,
+`tickets`, `leave`, `access`, `people`, `policies`, `other`) and `target_label` from
+`audit_target_label(target_type, target_id, detail)` (person name, "TCK-1008 · title", policy
+title, "Emma's annual leave, 22 Nov 2026 (1 day)", "Priya's read access to Power BI"). They are
+kept as they were then. Ticket actions are `ticket_<event type>`; sign-ins `signed_in`,
+`signed_out`, `sign_in_failed` (detail.reason), `login_locked`. `ip` is set for sign-in entries.
 
 ## Knowledge
 ### `knowledge_articles`
@@ -90,20 +111,25 @@ migration exactly as the package's `setup()` would, with `checkpoint_migrations`
 steps as done. `thread_id` = the agent run id. They hold where a waiting chat stopped (state
 serialised by LangGraph). Rows are deleted when the run finishes, fails or is abandoned, so only
 waiting chats are kept; `reset-demo` empties them (not `checkpoint_migrations`). Never holds a
-temporary password (`agents/graph.py::RunContext.private_answer`). Upgrading the package: compare
+temporary password (the chat no longer shows one). Upgrading the package: compare
 its `MIGRATIONS` list (`langgraph/checkpoint/postgres/base.py`) with `0017` and add a migration.
 
 ## Conversations and runs
 ### `conversations`
 id · user_id (fk users) · title · status · created_at. Index: `user_id`.
+`title` is the first question (one line, max 60 characters; "Private HR matter" for a private
+one; migration `0020` named older chats the same way). Each person keeps only their 10 most recent
+chats (`routers/conversations.py`); deleting one deletes its messages and leaves its runs.
 
 ### `messages`
+Both sides of a chat since 2026-11-27 (the assistant's final answers and the questions it asks
+back); before that only the person's messages were saved for real chats (seeded chats have both).
 id · conversation_id (fk conversations, cascade) · role (`user|assistant|system`) · content ·
 routed_to · confidence (float) · sources (jsonb) · run_id · created_at. Indexes:
 `conversation_id`, `run_id`.
 
 ### `agent_runs`
-id · conversation_id (fk conversations, cascade, nullable) · user_id (fk users) · query · route
+id · conversation_id (fk conversations, **set null** since migration `0020`, was cascade; nullable) · user_id (fk users) · query · route
 (`IT|HR|OTHER`) · strategy_arm_id · status
 (`running|resolved|escalated|awaiting_approval|failed`) · total_latency_ms · tokens_in ·
 tokens_out · cost_usd · outcome · created_at. Indexes: `user_id`, `conversation_id`, `created_at`.
@@ -151,7 +177,7 @@ in the master prompt — added for a populated "My Requests" page; see docs/06_D
 
 ### `payslips`
 id · user_id (fk users) · month · gross · net · deductions (jsonb) · created_at. Unique
-`(user_id, month)`. Index: `user_id`. Used to demonstrate the Guard (Gus): an employee can only
+`(user_id, month)`. Index: `user_id`. Used to demonstrate the Guard (the Privacy Agent): an employee can only
 ever fetch their own. Seed count: **144** (3 months × 48 users).
 
 ## Learning and evaluation

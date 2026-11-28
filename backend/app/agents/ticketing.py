@@ -1,4 +1,4 @@
-"""Tess, the Case Handler. Creates a ticket with a concise context summary when an answer is
+"""The Ticket Agent. Creates a ticket with a concise context summary when an answer is
 unresolved, escalated, or the user asks for a human — and hands it to a person straight away:
 IT / General tickets go to the IT support person with the fewest unfinished tickets, HR tickets
 to the HR person with the fewest. The assignee is notified; the employee is told who has it.
@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.db import get_engine
+from app.mock_apis import record_audit
 
 PRIORITY_KEYWORDS = {
     "urgent": ["urgent", "asap", "immediately", "critical", "right now"],
@@ -71,9 +72,12 @@ def pick_assignee(conn: Connection, category: str) -> dict | None:
     return {"id": str(row["id"]), "name": row["name"], "role": row["role"]} if row else None
 
 
-def create_ticket(user_id: str, run_id: str, route: str, query: str, context: dict,
-                  priority: str | None = None) -> dict:
+def create_ticket(user_id: str, run_id: str | None, route: str, query: str, context: dict,
+                  priority: str | None = None, source: str = "assistant") -> dict:
+    """`source`: 'assistant' (The Ticket Agent, from a chat) or 'sign_in_page' ("Forgot password?" -> "I can't
+    open my email", app/routers/forgot_password.py: no chat behind it)."""
     engine = get_engine()
+    from_sign_in = source == "sign_in_page"
     category = route if route in ("IT", "HR") else "General"
     priority = priority or _infer_priority(query)
     summary = (
@@ -96,14 +100,23 @@ def create_ticket(user_id: str, run_id: str, route: str, query: str, context: di
         ticket_id = str(row["id"])
         conn.execute(
             text("INSERT INTO ticket_events (ticket_id, actor, type, note) VALUES (:tid, 'tess', 'created', :note)"),
-            {"tid": ticket_id, "note": "Ticket created automatically by Tess with the full conversation context."},
+            {"tid": ticket_id, "note": ("Ticket created from the sign-in page (\"Forgot password?\"), without signing in."
+                                        if from_sign_in else
+                                        "Ticket created automatically by the Ticket Agent with the full conversation context.")},
         )
+        # Audit: the person raised it (through the assistant); the Ticket Agent, the AI, picked who works on it.
+        record_audit(conn, user_id, "ticket_created", "ticket", ticket_id,
+                     {"note": "Asked from the sign-in page (not signed in)." if from_sign_in else "Raised through the AI assistant.",
+                      "priority": priority, "category": category})
         if assignee:
+            note = (f"Assigned to {assignee['name']} ({TEAM_LABEL[assignee['role']]}), "
+                    "who had the fewest open tickets.")
             conn.execute(
                 text("INSERT INTO ticket_events (ticket_id, actor, type, note) VALUES (:tid, 'tess', 'assigned', :note)"),
-                {"tid": ticket_id, "note": f"Assigned to {assignee['name']} ({TEAM_LABEL[assignee['role']]}), "
-                                           "who had the fewest open tickets."},
+                {"tid": ticket_id, "note": note},
             )
+            record_audit(conn, None, "ticket_assigned", "ticket", ticket_id, {"note": note},
+                         actor_name="Ticket Agent (AI assistant)")
 
     return {
         "ticket_id": ticket_id, "number": number, "priority": priority, "category": category,

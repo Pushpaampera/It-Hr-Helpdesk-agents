@@ -175,7 +175,8 @@ def resubmit(
         db.rollback()
         raise HTTPException(409, "You've already sent this request again.") from exc
     log_action(str(current_user.id), "request_access_resubmitted", "approval", new_id,
-               {"system": payload.get("system"), "access_level": level, "previous": approval_id, "attempt": attempt})
+               {"system": payload.get("system"), "access_level": level, "previous": approval_id, "attempt": attempt,
+                "justification": detail})
     system = payload.get("system", "the system")
     background.add_task(
         notify, str(approver["id"]), "approval_pending", f"{current_user.name} asked again for {system} access",
