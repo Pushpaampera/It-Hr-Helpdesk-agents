@@ -23,10 +23,13 @@ from app.routers import (
     hr_cases,
     hr_insights,
     kb,
+    manager,
     notifications,
     policies,
+    profile,
     reports,
     staff_assistant,
+    track,
     tickets,
     users,
 )
@@ -117,6 +120,9 @@ app.include_router(forgot_password.router)
 app.include_router(reports.router)
 app.include_router(users.router)
 app.include_router(staff_assistant.router)
+app.include_router(manager.router)
+app.include_router(profile.router)
+app.include_router(track.router)
 
 
 @app.get("/metrics")

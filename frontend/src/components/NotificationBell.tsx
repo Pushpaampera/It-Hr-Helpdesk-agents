@@ -14,11 +14,15 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { apiGet, apiPost, apiPut } from "../api/client";
+import DesktopAlertsToggle from "../notifications/DesktopAlertsToggle";
+import { showDesktopAlerts } from "../notifications/desktopAlerts";
+import { useUnreadStore } from "../store/unreadStore";
 import type { AppNotification, EmailPreference, NotificationList, NotificationPreferences } from "../api/types";
 
 const POLL_MS = 20_000;
 
-const EMAIL_CHOICES: { value: EmailPreference; label: string; hint: string }[] = [
+// Also used on the My profile page.
+export const EMAIL_CHOICES: { value: EmailPreference; label: string; hint: string }[] = [
   { value: "important", label: "Important only", hint: "Decisions on your requests, replies to you, urgent cases" },
   { value: "all", label: "Everything", hint: "Every notification is also emailed" },
   { value: "off", label: "Never", hint: "Only show them here" },
@@ -43,6 +47,10 @@ export default function NotificationBell() {
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
   const [prefsSaved, setPrefsSaved] = useState("");
   const lastUnread = useRef<number | null>(null);
+  // Ids already seen by this tab: only ones that arrive after it opened become desktop pop-ups.
+  const knownIds = useRef<Set<string> | null>(null);
+  const openRef = useRef<(n: AppNotification) => void>(() => undefined);
+  const setUnreadCount = useUnreadStore((s) => s.setCount);
   const panelId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -58,6 +66,22 @@ export default function NotificationBell() {
           setAnnouncement(fresh ? `New notification: ${fresh.title}` : "You have a new notification");
         }
         lastUnread.current = d.unread_count;
+        // Desktop pop-ups (if turned on) for notifications new since the last check.
+        if (knownIds.current) {
+          const known = knownIds.current;
+          const fresh = d.items.filter((n) => !n.read && !known.has(n.id));
+          if (fresh.length) {
+            showDesktopAlerts(
+              fresh.map((n) => ({ id: n.id, title: n.title })),
+              (item) => {
+                const n = fresh.find((x) => x.id === item.id);
+                if (n) openRef.current(n);
+              },
+              () => setOpen(true),
+            );
+          }
+        }
+        knownIds.current = new Set(d.items.map((n) => n.id));
       })
       .catch(() => setError(true));
   }, []);
@@ -136,7 +160,12 @@ export default function NotificationBell() {
     await apiPost("/notifications/read-all").catch(() => undefined);
   }
 
+  openRef.current = openNotification;
+
   const unread = data?.unread_count ?? 0;
+  // The tab title shows the unread count (DashboardLayout); cleared when the bell goes (sign-out).
+  useEffect(() => setUnreadCount(unread), [unread, setUnreadCount]);
+  useEffect(() => () => setUnreadCount(0), [setUnreadCount]);
   const label = unread > 0 ? `Notifications, ${unread} unread` : "Notifications";
 
   return (
@@ -284,6 +313,9 @@ export default function NotificationBell() {
               )}
             </fieldset>
           )}
+          <div style={{ padding: "var(--space-2) var(--space-5) var(--space-4)", borderTop: "1px solid var(--border-subtle)" }}>
+            <DesktopAlertsToggle compact />
+          </div>
         </div>
       )}
     </div>

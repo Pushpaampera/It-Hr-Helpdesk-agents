@@ -1,7 +1,7 @@
 /** Shapes mirrored from the backend's Pydantic response models (see docs/03_BACKEND.md's
  * endpoint table). Kept minimal — only the fields pages built so far actually read. */
 /** There is no manager role: IT support only works IT tickets; admins approve system access. */
-export type Role = "employee" | "it_support" | "hr" | "admin";
+export type Role = "employee" | "manager" | "it_support" | "hr" | "admin";
 
 export type User = {
   id: string;
@@ -21,13 +21,6 @@ export type LoginResponse = {
   user: User;
 };
 
-export type HealthResponse = {
-  status: string;
-  service: string;
-  mock_mode: boolean;
-  database: { connected: boolean; detail: string };
-  pgvector: { enabled: boolean; detail: string };
-};
 
 // GET /api/analytics/kpis (hr/admin only)
 export type Kpis = {
@@ -346,6 +339,9 @@ export type Approval = {
   requester_id: string;
   requester_name: string;
   approver_id: string;
+  /** Who it is addressed to: the requester's manager, else an admin. */
+  approver_name: string | null;
+  approver_role: Role | null;
   type: string;
   payload: Record<string, unknown>;
   status: string;
@@ -480,12 +476,17 @@ export type ManagedPerson = {
   first_sign_in_pending: boolean;
   temp_password_expires_at: string | null;
   created_at: string;
+  /** Who they report to (a manager, who approves their access requests). */
+  manager_id: string | null;
+  manager_name: string | null;
 };
-export type PeopleResponse = { people: ManagedPerson[]; departments: string[] };
+/** `managers`: the active managers, for the "Reports to" choice. */
+export type PeopleResponse = { people: ManagedPerson[]; departments: string[]; managers: { id: string; name: string }[] };
 /** Open tickets / HR cases put back in their team's queue (deactivated, or moved to another role). */
 export type ReleasedWork = { tickets: string[]; hr_cases: string[] };
 export type PersonCreated = { person: ManagedPerson; temporary_password: string; expires_at: string };
-export type PersonChanged = { person: ManagedPerson; released: ReleasedWork };
+/** `requests_moved`: waiting access requests that now go to someone else (a new manager, or an admin). */
+export type PersonChanged = { person: ManagedPerson; released: ReleasedWork; requests_moved?: { approval: string; to: string }[] };
 
 // GET /api/agents/status
 export type AgentStatus = { agent: string; name: string; job: string; events_24h: number; avg_latency_ms: number; errors_24h: number };
@@ -501,6 +502,10 @@ export type RunSummary = {
   total_latency_ms: number | null;
   cost_usd: number;
   created_at: string;
+  /** The agents that handled it, in order (Control Room "Live activity"). */
+  agents: string[];
+  /** When its last step happened. */
+  last_event_at: string | null;
 };
 
 // GET /api/runs/{id}/events (replay)
@@ -585,9 +590,13 @@ export type AuditLogEntry = {
   /** "Employee", "IT support", "HR", "Admin"; null for the system or the AI. */
   actor_role: string | null;
   action: string;
+  /** A short name for the kind of event (the badge): "Access granted", "Ticket assigned". */
+  event: string;
   category: string;
   category_label: string;
   target_type: string;
+  /** What kind of thing it affected: "Person", "Ticket", "Access request"… */
+  target_type_label: string;
   target_id: string | null;
   /** What it affected: "TCK-1008 · My monitor…", "Emma Employee", "Priya Sharma's read access to Power BI". */
   target_label: string | null;
@@ -595,7 +604,8 @@ export type AuditLogEntry = {
   text: string;
   /** An optional second line. */
   note: string | null;
-  tone: "success" | "danger" | "neutral";
+  /** Badge colour: success (done / granted), danger (refused / blocked), info (hand-overs, edits). */
+  tone: "success" | "danger" | "info" | "neutral";
   /** Details: who's email (current), where it happened, why (the reason given or the cause). */
   actor_email: string | null;
   where: string;
@@ -609,6 +619,12 @@ export type AuditLogEntry = {
   ip: string | null;
 };
 export type AuditCategory = { key: string; label: string };
+/** GET /api/admin/audit-log/overview: the Audit Log's summary cards and filter choices. */
+export type AuditOverview = {
+  summary: { total: number; last_24h: number; people: number; changes: number };
+  actors: { id: string; name: string; role: string | null }[];
+  events: { action: string; label: string; category: string; category_label: string }[];
+};
 
 // ---------- Confidential HR cases (/api/hr-cases) ----------
 // Visible only to the employee who raised the case and to HR. Never to IT support or admins.
@@ -734,3 +750,62 @@ export type ReportBreakdown = {
   by_priority: { priority: string; count: number }[];
   by_category: { category: string; count: number }[];
 };
+
+/** GET /api/manager/overview: a manager's own team, who of them is away (approved leave only:
+ * type and dates, never the reason) and the access requests waiting for their decision. */
+export type ManagerTeamMember = {
+  id: string; name: string; title: string | null; department: string | null;
+  /** Set when they are on approved leave today: the last day of that leave. */
+  away_until: string | null;
+};
+export type ManagerAway = { name: string; leave_type: string; start_date: string; end_date: string; days: number };
+export type ManagerRequest = {
+  id: string; requester_name: string; system: string | null; access_level: string | null; justification: string | null;
+};
+export type ManagerOverview = {
+  today: string;
+  away_days: number;
+  team: ManagerTeamMember[];
+  away: ManagerAway[];
+  waiting: (ManagerRequest & { created_at: string })[];
+  recent_decisions: (ManagerRequest & { status: "approved" | "rejected"; decided_at: string })[];
+};
+
+/** GET /api/profile: the signed-in person's own details (My profile, every role; read-only). */
+export type MyProfile = {
+  name: string;
+  email: string;
+  role: Role;
+  department: string;
+  title: string;
+  joined_at: string;
+  /** Who they report to, and whether that person still approves (an active manager). */
+  manager_name: string | null;
+  manager_approves: boolean;
+  /** The sign-in before the current one. */
+  previous_sign_in: string | null;
+  /** Managers only: how many people report to them. */
+  team_size: number | null;
+};
+
+/** GET /api/track: everything I asked for (My requests page): tickets, access and leave. */
+export type TrackStep = { label: string; state: "done" | "current" | "todo" | "failed" };
+export type TrackItem = {
+  kind: "ticket" | "access" | "leave";
+  id: string;
+  title: string;
+  /** Ticket number, system name, or number of days. */
+  ref: string;
+  created_at: string;
+  updated_at: string;
+  /** open = still going; done = solved / approved; declined = not approved. */
+  state: "open" | "done" | "declined";
+  status_label: string;
+  steps: TrackStep[];
+  timeline: { at: string; text: string }[];
+  /** Tickets: the ticket page. */
+  link: string | null;
+  /** Access requests: the row from /approvals/mine (resubmitting a rejected one). */
+  access: MyAccessRequest | null;
+};
+export type TrackResponse = { items: TrackItem[]; counts: { open: number; finished: number } };

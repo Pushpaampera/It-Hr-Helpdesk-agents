@@ -7,7 +7,7 @@ import { Area, AreaChart, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } f
 
 import { apiGet } from "../../api/client";
 import type { ConversationSummary, Kpis, Role, TicketSummary, TimeseriesPoint } from "../../api/types";
-import { AdminHealth, AdminHelpRequests, HrOverview, ItSupportOverview } from "../../components/dashboard/RoleOverviews";
+import { AdminHealth, AdminHelpRequests, HrOverview, ItSupportOverview, ManagerOverview } from "../../components/dashboard/RoleOverviews";
 import Badge from "../../components/ui/Badge";
 import ChartTable from "../../components/ui/ChartTable";
 import InfoBanner from "../../components/ui/InfoBanner";
@@ -31,10 +31,11 @@ function previewText(text: string | null): string {
   return text.replace(/[*_`#>]+/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
 }
 
-// Each role has its own Overview: employees get a self-service home; IT support, HR and admins
+// Each role has its own Overview: employees get a self-service home; managers, IT support, HR and admins
 // get a layout built around their own work (components/dashboard/RoleOverviews.tsx).
 const ROLE_OVERVIEW: Record<Role, { title: (firstName: string) => string; subtitle: string }> = {
   employee: { title: (n) => `Welcome back, ${n}`, subtitle: "A quick look at your own recent activity." },
+  manager: { title: () => "Team overview", subtitle: "Requests waiting for your decision, and who in your team is away." },
   it_support: { title: () => "IT support", subtitle: "IT problems the AI couldn't solve. Start with the one at the top." },
   hr: { title: () => "HR overview", subtitle: "What's waiting for HR today. Pick a tile to see its list." },
   admin: { title: () => "System health", subtitle: "How the AI agents are running, what changed recently, and company-wide results." },
@@ -96,6 +97,11 @@ export default function Overview() {
             <AdminHelpRequests />
             <AdminHealth />
             <StaffOverview />
+            <RecentChats />
+          </div>
+        ) : user.role === "manager" ? (
+          <div style={{ display: "grid", gap: "var(--space-5)" }}>
+            <ManagerOverview />
             <RecentChats />
           </div>
         ) : user.role === "hr" ? (
@@ -225,7 +231,7 @@ function StaffOverview() {
         <StatCard
           label="Pending approvals"
           value={kpis.pending_approvals}
-          infoText="Access requests waiting on an admin's decision."
+          infoText="Access requests waiting on a decision, from a manager or an admin."
         />
       </motion.div>
 

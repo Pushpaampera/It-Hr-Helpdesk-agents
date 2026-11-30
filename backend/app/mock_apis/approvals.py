@@ -1,4 +1,4 @@
-"""Approvals: created by it_system.request_access, decided by an admin."""
+"""Approvals: created by it_system.request_access, decided by the requester's manager or an admin."""
 from sqlalchemy import text
 
 from app.db import get_engine

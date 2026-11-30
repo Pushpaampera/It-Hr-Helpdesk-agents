@@ -111,6 +111,9 @@ type PulseState = { from: string; to: string; trigger: number };
 type ApprovalState = { approvalId: string; approverName: string; system: string };
 type PendingGateState = { gate: ConfirmationGate; options?: string[] };
 
+/** This tab's open chat, per person (sessionStorage: gone when the tab closes). */
+const openChatKey = (userId: string) => `helpdesk.openChat.${userId}`;
+
 export default function Assistant() {
   const reduceMotion = useUIStore((s) => s.reduceMotion);
   const user = useAuthStore((s) => s.user);
@@ -125,8 +128,18 @@ export default function Assistant() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [input, setInput] = useState(() => searchParams.get("q") ?? "");
   // ?c=<id>: reopen one of the person's recent chats (the Overview's "Recent activity" links here).
-  const [openChatId] = useState(() => searchParams.get("c"));
-  const [loadingChat, setLoadingChat] = useState(() => !!searchParams.get("c"));
+  // With no ?c / ?q / ?ticket, the chat that was open in this browser tab comes back, so leaving
+  // for another page and returning (sidebar or back arrow) carries on where you were. "New chat"
+  // forgets it.
+  const [openChat] = useState<{ id: string; remembered: boolean } | null>(() => {
+    const fromLink = searchParams.get("c");
+    if (fromLink) return { id: fromLink, remembered: false };
+    if (searchParams.get("q") || searchParams.get("ticket") || !user) return null;
+    const saved = window.sessionStorage.getItem(openChatKey(user.id));
+    return saved ? { id: saved, remembered: true } : null;
+  });
+  const openChatId = openChat?.id ?? null;
+  const [loadingChat, setLoadingChat] = useState(() => openChat !== null);
   const isStaff = STAFF_ROLES.includes(role);
   // ?ticket=<id> (the ticket page's "Ask the Assistant how to solve this ticket"): staff only.
   const [ticketParam] = useState(() => (isStaff ? searchParams.get("ticket") : null));
@@ -190,7 +203,13 @@ export default function Assistant() {
         if (isStaff && ticket) setAttachedTicket({ id: ticket.id, number: ticket.title, title: "" });
       })
       .catch(() => {
-        if (!cancelled) setError("That chat is no longer available. Only your 10 most recent chats are kept.");
+        if (cancelled) return;
+        // A remembered chat that has since gone (only 10 are kept) just starts a new one quietly.
+        if (openChat?.remembered) {
+          if (user) window.sessionStorage.removeItem(openChatKey(user.id));
+        } else {
+          setError("That chat is no longer available. Only your 10 most recent chats are kept.");
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingChat(false);
@@ -200,6 +219,21 @@ export default function Assistant() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The open chat is kept in the address (?c=) and remembered for this tab: the back arrow and the
+  // sidebar both bring it back. Cleared by "New chat" (once a reopened chat has loaded).
+  useEffect(() => {
+    if (!user) return;
+    const key = openChatKey(user.id);
+    if (conversationId) {
+      window.sessionStorage.setItem(key, conversationId);
+      if (searchParams.get("c") !== conversationId) setSearchParams({ c: conversationId }, { replace: true });
+    } else if (!loadingChat) {
+      window.sessionStorage.removeItem(key);
+      if (searchParams.get("c")) setSearchParams({}, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, loadingChat]);
 
   useEffect(() => {
     if (!ticketParam) return;

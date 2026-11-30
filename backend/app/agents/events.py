@@ -6,7 +6,6 @@ import asyncio
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any
 
 from sqlalchemy import text
 
@@ -82,7 +81,7 @@ def build_caption(agent: str, status: str, action: str | None, detail: dict | No
             "unlock_account": f"{name} is unlocking the account.",
             "apply_leave": f"{name} is submitting the leave request.",
             "get_leave_balance": f"{name} is looking up the leave balance.",
-            "request_access": f"{name} is requesting access and needs an admin's approval.",
+            "request_access": f"{name} is requesting access and needs approval.",
         }
         if status == "tool_call" and tool in tool_captions:
             return tool_captions[tool]

@@ -1,5 +1,6 @@
 """Mock IT system API: a temporary HelpDesk password, account unlock, access requests (which
-create a pending approval addressed to an admin, see app/routers/approvals.py).
+create a pending approval addressed to the requester's manager, or else an admin; see
+app/routers/approvals.py).
 
 A temporary password is real: it replaces the person's HelpDesk password with one that works for
 TEMP_PASSWORD_MINUTES and must be changed at the next sign-in (app/routers/auth.py enforces both).
@@ -55,9 +56,9 @@ def unlock_account(user_id: str) -> dict:
 
 
 def request_access(user_id: str, system: str, access_level: str, justification: str, run_id: str | None = None) -> dict:
-    approver = pick_access_approver()
+    approver = pick_access_approver(user_id)
     if not approver:
-        return {"success": False, "message": "There's no admin to approve this request right now."}
+        return {"success": False, "message": "There's no one to approve this request right now."}
 
     approval_id = str(uuid.uuid4())
     engine = get_engine()
@@ -82,4 +83,5 @@ def request_access(user_id: str, system: str, access_level: str, justification: 
         )
     log_action(user_id, "request_access", "approval", approval_id,
                {"system": system, "access_level": access_level, "justification": justification})
-    return {"success": True, "approval_id": approval_id, "approver_id": str(approver["id"]), "approver_name": approver["name"]}
+    return {"success": True, "approval_id": approval_id, "approver_id": str(approver["id"]), "approver_name": approver["name"],
+            "approver_role": approver["role"]}

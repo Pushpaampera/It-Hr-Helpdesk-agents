@@ -6,6 +6,83 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
+## 2026-11-29 (last): Audit Log redesigned, NOT yet committed
+- Edited `backend/app/routers/admin.py`, `backend/app/audit_text.py`, `backend/tests/test_audit_log.py`,
+  `backend/tests/test_paging.py`, `frontend/src/pages/dashboard/AuditLog.tsx`, `frontend/src/api/types.ts`,
+  `frontend/src/design/global.css` and the docs. No migration.
+
+## 2026-11-29: Control Room "Live activity" (one row per question), NOT yet committed
+- Replaces the step-by-step Live feed and Recent conversations. Edited `backend/app/routers/agents.py`
+  (`/runs` adds `agents`, `last_event_at`; the live stream is unchanged),
+  `frontend/src/pages/dashboard/ControlRoom.tsx`, `frontend/src/api/types.ts`,
+  `frontend/src/design/global.css` and the docs.
+
+## 2026-11-28: Makefile, NOT yet committed
+- New `Makefile` (top folder); notes in `README.md`, `HANDOFF.md` and the docs.
+
+## 2026-11-28: desktop pop-ups for notifications, NOT yet committed
+- Opt-in "Pop-ups on this computer" (bell + My profile), title-only pop-ups when you're in another
+  tab or app, unread count in the tab title. Frontend only.
+- **Not yet committed**: new `frontend/src/notifications/desktopAlerts.ts`,
+  `frontend/src/notifications/DesktopAlertsToggle.tsx`, `frontend/src/store/unreadStore.ts`; edited
+  `frontend/src/components/NotificationBell.tsx`, `frontend/src/layouts/DashboardLayout.tsx`,
+  `frontend/src/pages/dashboard/Profile.tsx`, `frontend/src/design/global.css` and the docs.
+
+## 2026-11-28: My requests is now the request tracker, NOT yet committed
+- Tickets, access and leave in one list with steps and a timeline (`GET /api/track`).
+- **Not yet committed**: new `backend/app/routers/track.py`, `backend/tests/test_track.py`; edited
+  `backend/app/main.py`, `frontend/src/pages/dashboard/MyRequests.tsx`, `frontend/src/api/types.ts`,
+  `frontend/src/design/global.css` and the docs.
+
+## 2026-11-28: My profile redesigned (one screen, icons), NOT yet committed
+- Edited `frontend/src/pages/dashboard/Profile.tsx` and `frontend/src/design/global.css`, plus the docs.
+
+## 2026-11-28: back arrow + chat kept when you leave, NOT yet committed
+- The header's back arrow returns to the page you came from (else Overview); the Assistant reopens
+  your open chat when you come back, until "New chat". Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed**: new `frontend/src/layouts/appHistory.ts`; edited
+  `frontend/src/components/dashboard/DashboardHeader.tsx`, `frontend/src/layouts/DashboardLayout.tsx`,
+  `frontend/src/pages/dashboard/Assistant.tsx` and the docs.
+
+## 2026-11-28: My profile for every role, NOT yet committed
+- **New**: My profile (`/app/profile`), opened by clicking your name in the sidebar: details
+  (read-only), Change password, Email notifications. Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed**: new `backend/app/routers/profile.py`, `backend/tests/test_profile.py`,
+  `frontend/src/pages/dashboard/Profile.tsx`; edited `backend/app/main.py`,
+  `backend/app/routers/auth.py`, `frontend/src/routes.tsx`, `frontend/src/api/types.ts`,
+  `frontend/src/layouts/DashboardLayout.tsx`, `frontend/src/layouts/DashboardLayout.module.css`,
+  `frontend/src/components/NotificationBell.tsx`, `frontend/src/design/global.css` and the docs.
+- **Tests**: 6 new, 30 pass with the sign-in tests. No migration.
+
+## 2026-11-28: manager role built, NOT yet committed
+- **New**: role `manager`. Access requests go to the requester's manager (else an admin; admins can
+  still decide any). Leave stays with HR. Manager Overview: tiles, waiting requests, recent
+  decisions, who's away (approved leave, no reasons), their team, recent chats. Approvals for their
+  team only. People page: Manager role + "Reports to"; waiting requests follow the reporting line.
+  Demo: Maya Manager (`maya.manager@acme.test`) leads Emma, Priya and Aiden. Details:
+  `docs/07_CHANGELOG.md`, `docs/06_DECISIONS.md`.
+- **Migration 0023 applied** (backup `backups/db-before-manager-role-20261128-132354.dump`). Maya
+  was added to the live data without a reset.
+- **Tests**: 19 new (`test_manager_role.py`), 4 test files updated to the new rule; 124 passed in
+  the related files. Full suite not run (it resets the demo data): the operator runs it.
+- **Open**: 44 audit entries from two half-cleaned test runs today (13:31–13:32) are still there
+  (deleting audit rows was refused by the safety check); the operator decides.
+- **Not yet committed**: new `backend/migrations/0023_manager_role.sql`,
+  `backend/app/routers/manager.py`, `backend/tests/test_manager_role.py`; edited backend
+  (`main.py`, `routers/{approvals,users}.py`, `mock_apis/{directory,it_system,approvals}.py`,
+  `agents/{action,events,general_chat}.py`, `audit_text.py`, `seed/generators/demo_data.py`,
+  tests `test_approval_resubmit.py`, `test_ticket_visibility.py`, `test_users.py`,
+  `test_agents_graph.py`), frontend (`api/types.ts`, `layouts/{navItems.ts,DashboardLayout.tsx}`,
+  `pages/{Login,Landing}.tsx`, `pages/dashboard/{Overview,Approvals,People,Tickets,MyRequests}.tsx`,
+  `components/dashboard/{RoleOverviews,RecentChats}.tsx`, `components/people/PersonForm.tsx`,
+  `components/chat/{roleAssistant.ts,RoleSidePanel.tsx}`, `design/{tokens,global}.css`), and the docs.
+
+## 2026-11-28: clean-up done, NOT yet committed
+- Removed unused code (backend + frontend), 7 unused npm packages, a broken `lint` script and the
+  empty `backend/app/schemas/__init__.py` (no tests touched, no other files deleted); `docs/04_FRONTEND.md` corrected. No behaviour change:
+  304 tests passed, production build passes, data unchanged. Details: `docs/07_CHANGELOG.md`.
+- **Not yet committed**: the files listed by `git status` (code, `package.json` / lock file, and the docs).
+
 ## 2026-11-28: phones / tablets: action buttons fixed, NOT yet committed
 - Screen sweep (224 page × size combinations): no sideways scrolling; Approve / Reject (Approvals,
   HR Dashboard) and Run evaluation were cut off on phones. Fixed by letting the row wrap

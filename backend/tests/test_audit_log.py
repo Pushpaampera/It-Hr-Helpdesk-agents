@@ -4,7 +4,7 @@ recorded with the ticket change (never what people wrote); every entry keeps who
 were then; the page's filters and live check work; it stays admin-only. A throwaway person and
 ticket are made here; everything made is deleted again afterwards."""
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -189,10 +189,15 @@ def test_filters_live_check_and_admin_only(started):
     _login(email, PASSWORD)
     alex = _login(ALEX)
 
-    res = client.get("/api/admin/audit-log/paged", headers=alex, params={"q": "ZZ Audit", "period": "today"}).json()
+    # Routine sign-ins are recorded but only returned when asked for (routine=true); the page never asks.
+    res = client.get("/api/admin/audit-log/paged", headers=alex,
+                     params={"q": "ZZ Audit", "period": "today", "routine": "true"}).json()
     assert res["total"] >= 1 and all("ZZ Audit" in (i["actor_name"] + (i["target_label"] or "")) for i in res["items"])
     item = next(i for i in res["items"] if i["action"] == "signed_in")
-    assert item["text"] == "Signed in" and item["actor_role"] == "Employee" and item["category_label"] == "Sign-in & security"
+    assert item["text"] == "Signed in" and item["actor_role"] == "Employee" and item["category_label"] == "Security"
+    assert item["event"] == "Signed in"
+    shown = client.get("/api/admin/audit-log/paged", headers=alex, params={"q": "ZZ Audit", "period": "today"}).json()
+    assert not any(i["action"] in ("signed_in", "signed_out", "sign_in_failed") for i in shown["items"])
 
     only_tickets = client.get("/api/admin/audit-log/paged", headers=alex, params={"category": "tickets"}).json()
     assert all(i["category"] == "tickets" for i in only_tickets["items"])
@@ -203,12 +208,15 @@ def test_filters_live_check_and_admin_only(started):
     since = datetime.now(timezone.utc).isoformat()
     assert client.get("/api/admin/audit-log/new", headers=alex, params={"since": since}).json() == {"count": 0}
     _login(email, PASSWORD)
-    assert client.get("/api/admin/audit-log/new", headers=alex, params={"since": since, "q": "ZZ Audit"}).json()["count"] == 1
+    new = {"since": since, "q": "ZZ Audit"}
+    assert client.get("/api/admin/audit-log/new", headers=alex, params={**new, "routine": "true"}).json()["count"] == 1
+    assert client.get("/api/admin/audit-log/new", headers=alex, params=new).json()["count"] == 0  # a sign-in isn't shown
 
     for who in (IVAN, EMMA):
         h = _login(who)
         for path in ("/api/admin/audit-log/paged", "/api/admin/audit-log/new?since=2026-01-01T00:00:00Z",
-                     "/api/admin/audit-log/categories", "/api/admin/audit-log?limit=5"):
+                     "/api/admin/audit-log/categories", "/api/admin/audit-log?limit=5",
+                     "/api/admin/audit-log/overview", "/api/admin/audit-log/export.csv"):
             assert client.get(path, headers=h).status_code == 403, (who, path)
 
 
@@ -255,3 +263,50 @@ def test_where_and_why_for_sign_ins_tickets_and_requests():
     assert "HR" in why("apply_leave", {}), "a leave reason stays with HR"
     assert where("reset_password", "Ivan IT", "1", "Emma", {"via": "it_support", "ticket": "TCK-1"}) == "Tickets page, ticket TCK-1"
     assert "weren't recorded" in changes_missing("user_updated", {"changed": ["title"]})
+
+
+# ---------- the Audit Log page (2026-11-29): summary, filters, export ----------
+
+def test_overview_counts_and_filter_choices_leave_out_sign_ins(started):
+    at, made = started
+    uid, email = _person(made)
+    _login(email, PASSWORD)
+    alex = _login(ALEX)
+    assert client.patch(f"/api/admin/users/{uid}", headers=alex, json={"title": "Lead Tester"}).status_code == 200
+    data = client.get("/api/admin/audit-log/overview", headers=alex).json()
+    assert set(data["summary"]) == {"total", "last_24h", "people", "changes"} and data["summary"]["changes"] >= 1
+    actions = {e["action"] for e in data["events"]}
+    assert "user_updated" in actions and not actions & {"signed_in", "signed_out", "sign_in_failed"}
+    assert next(e for e in data["events"] if e["action"] == "user_updated")["label"] == "Person updated"
+    assert any(a["name"] == "Alex Admin" and a["role"] == "Admin" for a in data["actors"])
+
+
+def test_filter_by_who_event_and_custom_dates(started):
+    at, made = started
+    uid, _ = _person(made)
+    alex = _login(ALEX)
+    alex_id = client.get("/api/auth/me", headers=alex).json()["id"]
+    assert client.patch(f"/api/admin/users/{uid}", headers=alex, json={"title": "Tester Two"}).status_code == 200
+    start = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    res = client.get("/api/admin/audit-log/paged", headers=alex,
+                     params={"actor_id": alex_id, "action": "user_updated", "start": start}).json()
+    assert res["total"] >= 1 and all(i["action"] == "user_updated" and i["actor_id"] == alex_id for i in res["items"])
+    item = res["items"][0]
+    assert item["event"] == "Person updated" and item["target_type_label"] == "Person" and item["tone"] == "info"
+    old = client.get("/api/admin/audit-log/paged", headers=alex,
+                     params={"action": "user_updated", "end": "2020-01-01T00:00:00+00:00"}).json()
+    assert old["total"] == 0
+
+
+def test_export_csv_has_the_same_entries_in_plain_words(started):
+    at, made = started
+    uid, _ = _person(made)
+    alex = _login(ALEX)
+    assert client.patch(f"/api/admin/users/{uid}", headers=alex, json={"title": "=HYPERLINK(1)"}).status_code == 200
+    res = client.get("/api/admin/audit-log/export.csv", headers=alex, params={"q": "ZZ Audit", "period": "today"})
+    assert res.status_code == 200 and res.headers["content-type"].startswith("text/csv")
+    body = res.content.decode("utf-8-sig")
+    header, *lines = body.strip().splitlines()
+    assert header == "When,Who,Role,Event,What happened,Area,Target type,Target,Where,Why"
+    assert any("Person updated" in line and "Alex Admin" in line for line in lines)
+    assert "Signed in" not in body

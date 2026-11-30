@@ -44,6 +44,13 @@ function releasedText(released: ReleasedWork): string {
   return parts.length ? ` Their ${parts.join(" and ")} went back to the team queue.` : "";
 }
 
+/** "2 waiting access requests now go to Maya Manager." */
+function movedText(moved: PersonChanged["requests_moved"]): string {
+  if (!moved?.length) return "";
+  const to = [...new Set(moved.map((m) => m.to))].join(" and ");
+  return ` ${moved.length} waiting access request${moved.length > 1 ? "s" : ""} now go${moved.length > 1 ? "" : "es"} to ${to}.`;
+}
+
 export default function People() {
   const me = useAuthStore((s) => s.user);
   const [query, setQuery] = useState("");
@@ -108,7 +115,7 @@ export default function People() {
 
   function onSaved(result: PersonChanged) {
     setSelectedPerson(result.person);
-    setNotice(`Saved the changes to ${result.person.name}.${releasedText(result.released)}`);
+    setNotice(`Saved the changes to ${result.person.name}.${releasedText(result.released)}${movedText(result.requests_moved)}`);
     load();
   }
 
@@ -120,7 +127,7 @@ export default function People() {
       setSelectedPerson(res.person);
       setNotice(active
         ? `Reactivated ${person.name}. They can sign in again.`
-        : `Deactivated ${person.name}. They were signed out everywhere and can't sign in.${releasedText(res.released ?? { tickets: [], hr_cases: [] })}`);
+        : `Deactivated ${person.name}. They were signed out everywhere and can't sign in.${releasedText(res.released ?? { tickets: [], hr_cases: [] })}${movedText(res.requests_moved)}`);
       setToDeactivate(null);
       load();
     } catch (err) {
@@ -204,6 +211,7 @@ export default function People() {
                         <strong style={{ fontSize: "0.9375rem" }}>{p.name}{p.id === me?.id ? " (you)" : ""}</strong>
                         <span style={{ display: "block", fontSize: "0.8125rem", color: "var(--text-muted)" }}>
                           {p.email} · {ROLE_LABEL[p.role] ?? p.role}, {p.department}
+                          {p.manager_name ? ` · reports to ${p.manager_name}` : ""}
                         </span>
                       </span>
                       <span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", flexShrink: 0, whiteSpace: "nowrap" }}>
@@ -223,7 +231,7 @@ export default function People() {
             <Panel aria-label="Add a person" style={{ padding: "var(--space-5)" }}>
               <h2 style={{ fontSize: "1.0625rem", marginBottom: "var(--space-1)" }}>Add a person</h2>
               <p style={{ ...hintStyle, marginBottom: "var(--space-4)" }}>Fields marked * are required.</p>
-              <PersonForm departments={data.departments} onCreated={onCreated} onCancel={closePanel} />
+              <PersonForm departments={data.departments} managers={data.managers} onCreated={onCreated} onCancel={closePanel} />
             </Panel>
           )}
 
@@ -244,8 +252,9 @@ export default function People() {
               </div>
 
               <PersonForm
-                key={`${selectedPerson.id}-${selectedPerson.email}-${selectedPerson.role}-${selectedPerson.name}-${selectedPerson.department}-${selectedPerson.title}`}
+                key={`${selectedPerson.id}-${selectedPerson.email}-${selectedPerson.role}-${selectedPerson.name}-${selectedPerson.department}-${selectedPerson.title}-${selectedPerson.manager_id ?? ""}`}
                 person={selectedPerson}
+                managers={data.managers}
                 departments={data.departments}
                 isSelf={selectedPerson.id === me?.id}
                 onSaved={onSaved}

@@ -112,10 +112,12 @@ class ChangePasswordRequest(BaseModel):
 @router.post("/change-password", response_model=LoginResponse)
 def change_password(req: ChangePasswordRequest, current_user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
-    """Chooses a new password (required after signing in with a temporary one). Returns a normal,
-    full session token."""
+    """Chooses a new password: required after signing in with a temporary one, and open to
+    anyone from My profile. Returns a normal, full session token."""
     if not verify_password(req.current_password, current_user.password_hash):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Your current (temporary) password isn't right.")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "Your current (temporary) password isn't right." if current_user.must_change_password
+                            else "Your current password isn't right.")
     if current_user.must_change_password and current_user.temp_password_expires_at \
             and datetime.now(timezone.utc) > current_user.temp_password_expires_at:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
@@ -124,7 +126,9 @@ def change_password(req: ChangePasswordRequest, current_user: User = Depends(get
     if problem := password_problem(req.new_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
     if req.new_password == req.current_password:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Please choose a password different from the temporary one.")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "Please choose a password different from the temporary one." if current_user.must_change_password
+                            else "Please choose a new password, different from your current one.")
 
     current_user.password_hash = hash_password(req.new_password)
     current_user.must_change_password = False

@@ -25,14 +25,31 @@ raise tickets for people when the AI can't solve something.
   with no AI calls, so the demo can never fail because of an API or the internet.
 
 ## Roles (enforced in the backend, not only hidden in the UI)
-There is **no manager role** any more (replaced by IT support on 2026-11-19, migration 0007).
+The old ticket-working manager role was replaced by IT support on 2026-11-19 (migration 0007).
+A new, narrower **manager** role came on 2026-11-28 (migration 0023): a manager decides access
+requests from the people who report to them (`users.manager_id`, set on the People page as
+"Reports to"); with no manager, an admin decides. Leave stays with HR.
 
 | Role | Sidebar pages | What they do |
 |------|---------------|--------------|
 | employee | Overview, Ask the Assistant, Tickets, My requests, Talk to HR | Ask questions, request leave / access / payslips / password help, follow their tickets, raise private HR cases |
+| manager | Overview, Ask the Assistant, Tickets, My requests, Talk to HR, Approvals | Everything an employee does for themselves, plus: approve / reject access requests from their own team (Approvals), and see on the Overview who in the team is away (approved leave: type and dates only, never reasons, balances, payslips, HR records, tickets or reports) |
 | it_support | Overview, Ask the Assistant, Tickets, My requests, Company Policies, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; add / update / remove IT policies; also use the assistant for their own needs |
 | hr | Overview, Ask the Assistant, Tickets, My requests, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), add / update / remove HR policies, HR-only reports + CSV/Excel |
-| admin | Overview, Ask the Assistant, Tickets, My requests, People, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Add / edit / deactivate people, decide access requests, answer IT/HR questions on tickets, manage IT and HR policies, watch agents live, run evaluations, reports for every team, see costs and the audit log |
+| admin | Overview, Ask the Assistant, Tickets, My requests, People, Approvals, Company Policies, Reports, Control Room, Reinforcement Lab, Evaluation, Costs, Audit Log | Add / edit / deactivate people (role, "Reports to"), decide any access request (also one waiting on a manager), answer IT/HR questions on tickets, manage IT and HR policies, watch agents live, run evaluations, reports for every team, see costs and the audit log |
+
+**Notifications**: the bell (checked every 20 s), email (important only by default), and, if the
+person turns it on for their computer ("Pop-ups on this computer", in the bell or on My profile),
+desktop pop-ups while HelpDesk is open but they're in another tab or app (title only). The tab
+title shows the unread count.
+
+**My requests** (every role) tracks everything the person asked for in one list: tickets, access
+requests and leave, each with a step bar (e.g. Asked → With Maya → Granted), its status, and a
+dated timeline on "Details" (`GET /api/track`). Private HR cases stay on Talk to HR.
+
+Every role also has **My profile** (`/app/profile`), opened by clicking your name at the bottom of
+the sidebar: your details (read-only; admins change them on People), Change password, and the
+email-notification setting.
 
 Source of truth: `frontend/src/layouts/navItems.ts` (sidebar) and `backend/app/deps.py` +
 each router's `require_roles(...)` (real enforcement).
@@ -43,6 +60,7 @@ each router's `require_roles(...)` (real enforcement).
 | Emma Employee (main demo employee) | `emma.employee@acme.test` | employee |
 | Priya Sharma | `priya.sharma@acme.test` | employee |
 | Aiden Ramirez | `aiden.ramirez@acme.test` | employee |
+| Maya Manager (manages Emma, Priya and Aiden) | `maya.manager@acme.test` | manager |
 | Ivan IT | `ivan.it@acme.test` | it_support |
 | Hannah HR | `hannah.hr@acme.test` | hr |
 | Alex Admin | `alex.admin@acme.test` | admin |
@@ -174,6 +192,11 @@ checks (not AI guesses) and go straight to the Task Action Agent. Nothing is sen
   page; the operator rejected the robot scene, don't bring it back).
 
 ## Commands
+From the top folder, `make` lists short commands (`Makefile`): `setup`, `dev` (both servers;
+Ctrl+C stops both, refuses if a port is busy), `backend`, `frontend`, `db-backup`, `migrate`
+(backs up first), `reset-demo` and `test` (both ask first; `YES=1` skips), `check`, `eval`,
+`backup`. Other ports: `make dev API_PORT=8010 WEB_PORT=5180`. The plain commands below still work.
+
 ```bash
 cd backend
 poetry install

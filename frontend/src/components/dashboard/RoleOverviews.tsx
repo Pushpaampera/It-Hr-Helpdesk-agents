@@ -5,14 +5,20 @@
  *  - HR: three summary tiles (leave / private cases / HR tickets) that pick the one list shown below,
  *    with one clear action per row, and who's away today and soon.
  *  - Admin: questions IT support / HR asked an admin, health of every AI agent and the latest audit activity.
+ *  - Manager: four summary tiles, the access requests waiting for their decision, who in their team
+ *    is away (approved leave only: type and dates, never the reason) and their team.
  * Declining always opens the full page, because it needs a written reason. */
-import { AlertTriangle, ArrowRight, CalendarCheck, CalendarDays, CheckCircle2, LockKeyhole, Ticket as TicketIcon } from "lucide-react";
+import {
+  AlertTriangle, ArrowRight, CalendarCheck, CalendarClock, CalendarDays, CheckCircle2, ClipboardCheck, LockKeyhole,
+  Ticket as TicketIcon, Users,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { apiGet, apiPatch, apiPost } from "../../api/client";
 import type {
-  AgentStatus, AuditLogEntry, ConsultInboxItem, HrCase, HrOverview as HrOverviewData, LeaveRequest, TicketSummary,
+  AgentStatus, AuditLogEntry, ConsultInboxItem, HrCase, HrOverview as HrOverviewData, LeaveRequest,
+  ManagerAway, ManagerOverview as ManagerOverviewData, TicketSummary,
 } from "../../api/types";
 import { useAuthStore } from "../../store/authStore";
 import Badge from "../ui/Badge";
@@ -210,7 +216,7 @@ export function ItSupportOverview() {
                 {next.priority} priority
               </span>
               {next.overdue && (
-                <span style={{ padding: "2px 10px", borderRadius: "var(--radius-full)", background: "var(--banner-text)", color: "var(--danger)", fontSize: "0.8125rem", fontWeight: 700 }}>
+                <span style={{ padding: "2px 10px", borderRadius: "var(--radius-full)", background: "var(--danger)", color: "var(--text-on-accent)", fontSize: "0.8125rem", fontWeight: 700 }}>
                   ⚠ Overdue
                 </span>
               )}
@@ -596,6 +602,202 @@ export function AdminHealth() {
                   <strong>{e.actor_name}</strong> · {e.text}
                 </span>
                 <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{timeAgo(e.ts)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+// ---------- Manager: what needs my decision, who's away, my team ----------
+
+/** "2026-11-29" as a local date (new Date("2026-11-29") would be UTC midnight, a day early in some time zones). */
+function localDay(iso: string): Date {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+const dayLabel = (iso: string) => localDay(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const dayRange = (start: string, end: string) => (start === end ? dayLabel(start) : `${dayLabel(start)} – ${dayLabel(end)}`);
+const daysBetween = (from: string, to: string) => Math.round((localDay(to).getTime() - localDay(from).getTime()) / 86400000);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function ManagerTile({ icon, label, value, hint, tone = "brand" }: { icon: ReactNode; label: string; value: number; hint: string; tone?: "brand" | "attention" }) {
+  const attention = tone === "attention";
+  return (
+    <div
+      className="manager-tile"
+      style={{
+        borderRadius: "var(--radius-lg)", background: "var(--bg-panel)", border: "1px solid var(--border-subtle)",
+        borderLeft: `4px solid ${attention ? "var(--accent-primary)" : "var(--border-subtle)"}`,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        className="manager-tile__icon"
+        style={{ ...iconChip, width: 44, height: 44, background: attention ? "var(--accent-primary)" : "var(--brand-tint)", color: attention ? "var(--text-on-accent)" : "var(--accent-primary)" }}
+      >
+        {icon}
+      </span>
+      <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
+        <span style={{ fontSize: "1.75rem", fontWeight: 700, lineHeight: 1.1 }}>{value}</span>
+        <span style={{ fontSize: "0.875rem", fontWeight: 600 }}>{label}</span>
+        <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>{hint}</span>
+      </span>
+    </div>
+  );
+}
+
+const groupHeading: React.CSSProperties = {
+  fontSize: "0.8125rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-muted)", margin: "0 0 var(--space-2)",
+};
+
+function AwayList({ rows, today, empty }: { rows: ManagerAway[]; today: string; empty?: string }) {
+  if (rows.length === 0) return empty ? <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", margin: "0 0 var(--space-4)" }}>{empty}</p> : null;
+  return (
+    <ul style={{ listStyle: "none", margin: "0 0 var(--space-4)", padding: 0, display: "grid", gap: "var(--space-3)" }}>
+      {rows.map((l) => {
+        const onNow = l.start_date <= today;
+        return (
+          <li key={`${l.name}-${l.start_date}`} style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
+            <Initials name={l.name} />
+            <span style={{ fontSize: "0.875rem", minWidth: 0 }}>
+              <strong>{l.name}</strong>
+              <span style={{ display: "block", fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                {leaveLabel(l.leave_type)} · {onNow ? `back after ${dayLabel(l.end_date)}` : `${dayRange(l.start_date, l.end_date)} · ${plural(l.days, "day")}`}
+              </span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function ManagerOverview() {
+  const { data, error } = useLoad(() => apiGet<ManagerOverviewData>("/manager/overview"));
+  if (!data) return <Status error={error} />;
+
+  const { today, team, away, waiting, recent_decisions: decided } = data;
+  const awayToday = away.filter((l) => l.start_date <= today);
+  const thisWeek = away.filter((l) => l.start_date > today && daysBetween(today, l.start_date) <= 7);
+  const later = away.filter((l) => daysBetween(today, l.start_date) > 7);
+  const oldest = waiting[0];
+  const awayPeople = new Set(away.map((l) => l.name)).size;
+
+  return (
+    <div style={{ display: "grid", gap: "var(--space-5)" }}>
+      <div className="manager-tiles">
+        <ManagerTile
+          icon={<ClipboardCheck size={22} />} label="Waiting for your approval" value={waiting.length}
+          tone={waiting.length ? "attention" : "brand"}
+          hint={oldest ? `Oldest asked ${timeAgo(oldest.created_at)}` : "All decided"}
+        />
+        <ManagerTile
+          icon={<CalendarCheck size={22} />} label="Away today" value={awayToday.length}
+          hint={awayToday.length ? `${team.length - awayToday.length} of ${team.length} in today` : "Everyone is in"}
+        />
+        <ManagerTile
+          icon={<CalendarClock size={22} />} label={`Away in the next ${data.away_days} days`} value={awayPeople}
+          hint={awayPeople ? "Approved leave only" : "No leave booked"}
+        />
+        <ManagerTile
+          icon={<Users size={22} />} label="People in your team" value={team.length}
+          hint={team.length ? "Who reports to you" : "No one reports to you yet"}
+        />
+      </div>
+
+      <div className="hr-overview__layout">
+        <div style={{ display: "grid", gap: "var(--space-5)", minWidth: 0 }}>
+          <Panel style={{ padding: "var(--space-5)", minWidth: 0 }}>
+            <SectionTitle count={waiting.length} link={{ to: "/app/approvals", label: "Approvals" }}>Waiting for your approval</SectionTitle>
+            {waiting.length === 0 ? (
+              <Empty>Nothing is waiting for you. When someone in your team asks for access to a system, it shows up here.</Empty>
+            ) : (
+              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                {waiting.map((r) => (
+                  <HrRow
+                    key={r.id}
+                    lead={<Initials name={r.requester_name} />}
+                    title={r.requester_name}
+                    meta={<>Asks for <strong>{r.access_level ?? "access"}</strong> access to <strong>{r.system ?? "a system"}</strong> · {timeAgo(r.created_at)}</>}
+                    extra={r.justification ? `Reason: ${r.justification.length > 110 ? `${r.justification.slice(0, 110)}…` : r.justification}` : undefined}
+                    actions={
+                      <Link
+                        to="/app/approvals"
+                        style={{
+                          ...smallBtn, display: "inline-flex", alignItems: "center", gap: 6, borderRadius: "var(--radius-md)", fontWeight: 600,
+                          background: "var(--accent-primary)", color: "var(--text-on-accent)", textDecoration: "none", minHeight: 44,
+                        }}
+                      >
+                        Review <ArrowRight size={14} aria-hidden="true" />
+                      </Link>
+                    }
+                  />
+                ))}
+              </ul>
+            )}
+          </Panel>
+
+          <Panel style={{ padding: "var(--space-5)", minWidth: 0 }}>
+            <SectionTitle>Your recent decisions</SectionTitle>
+            {decided.length === 0 ? (
+              <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", margin: 0 }}>You haven't decided any requests yet.</p>
+            ) : (
+              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                {decided.map((r) => (
+                  <li key={r.id} style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", padding: "var(--space-2) 0", borderBottom: "1px solid var(--border-subtle)", flexWrap: "wrap" }}>
+                    <span style={{ flex: 1, minWidth: 200, fontSize: "0.875rem" }}>
+                      <strong>{r.requester_name}</strong> · {r.access_level ?? "access"} access to {r.system ?? "a system"}
+                      <span style={{ display: "block", fontSize: "0.8125rem", color: "var(--text-muted)" }}>{timeAgo(r.decided_at)}</span>
+                    </span>
+                    <Badge label={r.status} tone={r.status === "approved" ? "success" : "danger"} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </div>
+
+        <Panel style={{ padding: "var(--space-5)" }}>
+          <SectionTitle>
+            <CalendarDays size={18} aria-hidden="true" /> Who's away
+          </SectionTitle>
+          <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", margin: "0 0 var(--space-4)" }}>
+            Approved leave in your team, next {data.away_days} days. HR approves leave; reasons stay private.
+          </p>
+          <h3 style={groupHeading}>Today</h3>
+          <AwayList rows={awayToday} today={today} empty="Everyone is in today." />
+          <h3 style={{ ...groupHeading, paddingTop: "var(--space-3)", borderTop: "1px solid var(--border-subtle)" }}>Next 7 days</h3>
+          <AwayList rows={thisWeek} today={today} empty="No one is away this week." />
+          {later.length > 0 && (
+            <>
+              <h3 style={{ ...groupHeading, paddingTop: "var(--space-3)", borderTop: "1px solid var(--border-subtle)" }}>Later</h3>
+              <AwayList rows={later} today={today} />
+            </>
+          )}
+        </Panel>
+      </div>
+
+      <Panel style={{ padding: "var(--space-5)" }}>
+        <SectionTitle count={team.length}>Your team</SectionTitle>
+        {team.length === 0 ? (
+          <p style={{ fontSize: "0.875rem", color: "var(--text-muted)", margin: 0 }}>
+            No one reports to you yet. An admin sets this on the People page (Reports to).
+          </p>
+        ) : (
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: "var(--space-3)" }}>
+            {team.map((p) => (
+              <li key={p.id} style={{ ...card, display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
+                <Initials name={p.name} />
+                <span style={{ flex: 1, minWidth: 0, display: "grid", gap: 2 }}>
+                  <strong style={{ fontSize: "0.875rem" }}>{p.name}</strong>
+                  <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>{[p.title, p.department].filter(Boolean).join(" · ") || "—"}</span>
+                  <span>
+                    <Badge label={p.away_until ? `Away until ${dayLabel(p.away_until)}` : "In today"} tone={p.away_until ? "info" : "success"} />
+                  </span>
+                </span>
               </li>
             ))}
           </ul>

@@ -19,19 +19,23 @@ const errorStyle = { color: "var(--danger)", fontWeight: 600, fontSize: "0.875re
 
 export const ROLE_OPTIONS: { value: Role; label: string; hint: string }[] = [
   { value: "employee", label: "Employee", hint: "Uses the assistant, raises tickets and HR cases." },
+  { value: "manager", label: "Manager", hint: "Like an employee, and approves access requests from the people who report to them. Sees who in their team is away." },
   { value: "it_support", label: "IT support", hint: "Works IT tickets (including forgotten passwords), manages IT policies." },
   { value: "hr", label: "HR", hint: "Approves leave, works HR tickets and private cases, manages HR policies." },
   { value: "admin", label: "Admin", hint: "Everything, including People, approvals and the AI tools." },
 ];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-type Fields = { name: string; email: string; role: Role | ""; department: string; title: string };
+// manager_id: who they report to ("" = nobody, so an admin decides their access requests).
+type Fields = { name: string; email: string; role: Role | ""; department: string; title: string; manager_id: string };
 type Errors = Partial<Record<keyof Fields, string>>;
 
 type PersonFormProps = {
   /** Present when editing; absent when adding a new person. */
   person?: ManagedPerson;
   departments: string[];
+  /** The active managers, for "Reports to". */
+  managers: { id: string; name: string }[];
   /** Editing your own account: your role can't be changed. */
   isSelf?: boolean;
   onCreated?: (created: PersonCreated) => void;
@@ -43,11 +47,11 @@ function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && typeof err.message === "string" && err.message ? err.message : fallback;
 }
 
-export default function PersonForm({ person, departments, isSelf = false, onCreated, onSaved, onCancel }: PersonFormProps) {
+export default function PersonForm({ person, departments, managers, isSelf = false, onCreated, onSaved, onCancel }: PersonFormProps) {
   const ids = useId();
   const initial: Fields = {
     name: person?.name ?? "", email: person?.email ?? "", role: person?.role ?? "",
-    department: person?.department ?? "", title: person?.title ?? "",
+    department: person?.department ?? "", title: person?.title ?? "", manager_id: person?.manager_id ?? "",
   };
   const [fields, setFields] = useState<Fields>(initial);
   const [errors, setErrors] = useState<Errors>({});
@@ -78,13 +82,14 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
     setSaving(true);
     try {
       if (person) {
-        const body: Record<string, string> = {};
+        const body: Record<string, string | null> = {};
         for (const key of changed) body[key] = fields[key].trim();
+        if ("manager_id" in body) body.manager_id = fields.manager_id || null;
         onSaved?.(await apiPatch<PersonChanged>(`/admin/users/${person.id}`, body));
       } else {
         onCreated?.(await apiPost<PersonCreated>("/admin/users", {
           name: fields.name.trim(), email: fields.email.trim(), role: fields.role, department: fields.department.trim(),
-          title: fields.title.trim(),
+          title: fields.title.trim(), manager_id: fields.manager_id || null,
         }));
       }
     } catch (err) {
@@ -98,6 +103,13 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
     errors[key] ? <span id={`${ids}-${key}-error`} role="alert" style={errorStyle}>{errors[key]}</span> : null;
   const roleHint = ROLE_OPTIONS.find((r) => r.value === fields.role)?.hint;
   const roleChanged = Boolean(person && fields.role && fields.role !== person.role);
+  // Nobody reports to themselves. Someone they report to who is no longer a manager stays listed,
+  // marked, so the form shows the truth until it is changed.
+  const reportOptions = managers.filter((m) => m.id !== person?.id);
+  const currentManagerGone = Boolean(person?.manager_id && !managers.some((m) => m.id === person.manager_id));
+  if (currentManagerGone && person?.manager_id) {
+    reportOptions.push({ id: person.manager_id, name: `${person.manager_name ?? "Someone"} (no longer a manager)` });
+  }
 
   return (
     <form onSubmit={save} noValidate style={{ display: "grid", gap: "var(--space-4)" }}>
@@ -126,6 +138,9 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
         {roleChanged && (person?.role === "it_support" || person?.role === "hr") && fields.role !== "admin" && (
           <span style={{ fontSize: "0.875rem" }}>Their open tickets{person?.role === "hr" ? " and private cases" : ""} will go back to the team queue.</span>
         )}
+        {roleChanged && person?.role === "manager" && (
+          <span style={{ fontSize: "0.875rem" }}>Access requests waiting on them will go to an admin.</span>
+        )}
         {fieldError("role")}
       </div>
 
@@ -149,6 +164,29 @@ export default function PersonForm({ person, departments, isSelf = false, onCrea
           {fieldError("department")}
         </div>
         <TextField label="Job title" value={fields.title} onChange={(e) => set("title")(e.target.value)} maxLength={120} autoComplete="off" />
+      </div>
+
+      <div style={{ display: "grid", gap: "var(--space-2)" }}>
+        <label htmlFor={`${ids}-manager`} style={labelStyle}>Reports to</label>
+        <select
+          id={`${ids}-manager`}
+          value={fields.manager_id}
+          onChange={(e) => set("manager_id")(e.target.value)}
+          aria-describedby={`${ids}-manager-hint`}
+          style={fieldStyle}
+        >
+          <option value="">No manager</option>
+          {reportOptions.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        <span id={`${ids}-manager-hint`} style={hintStyle}>
+          {fields.manager_id
+            ? currentManagerGone
+              ? `${person?.manager_name} is no longer a manager, so an admin decides their access requests. Choose a new manager.`
+              : "Their access requests go to this manager. Leave, pay and HR matters stay with HR."
+            : managers.length === 0
+              ? "No managers yet. Give someone the Manager role first. Until then an admin decides access requests."
+              : "With no manager, an admin decides their access requests."}
+        </span>
       </div>
 
       {saveError && <p role="alert" style={{ ...errorStyle, margin: 0 }}>{saveError}</p>}

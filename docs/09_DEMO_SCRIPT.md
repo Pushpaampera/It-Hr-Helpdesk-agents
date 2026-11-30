@@ -51,9 +51,10 @@ sign-in page: a code to the work email, or "Ask IT support" when the inbox can't
 
 ### 5. The approval pause/resume — the "wow" moment
 Ask: *"I need write access to Jira for my project."* The chat visibly pauses while it waits for
-an admin's approval — the input disables, nothing fakes a timeout. In a **second
-browser tab or window**, log in as `alex.admin@acme.test` (admin), open **Approvals**, and click
-**Approve** on the real pending request. Switch back to Emma's tab: without any refresh, the
+her manager's approval — the input disables, nothing fakes a timeout. In a **second
+browser tab or window**, log in as `maya.manager@acme.test` (Emma's manager), show her Overview
+(waiting requests, who's away, her team), open **Approvals**, and click **Approve** on the real
+pending request. (An admin, `alex.admin@acme.test`, can also decide it.) Switch back to Emma's tab: without any refresh, the
 chat automatically resolves and confirms access was granted. Say: "That was a real pause on a
 real backend process, resumed by a real human decision in a different session — nothing was
 polling or faking that wait."

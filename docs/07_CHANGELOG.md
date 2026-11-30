@@ -1,5 +1,288 @@
 # 07 — Changelog
 
+### 2026-11-29 — Audit Log redesigned (like the recruitment tool), without routine sign-ins
+- **Why**: operator didn't like the presentation; shared the recruitment tool's audit screen as the
+  model: simple, logical, easy for an admin; leave out who signed in / out.
+- **Backend** (`routers/admin.py`, `audit_text.py`):
+  - `ROUTINE_ACTIONS` (signed_in, signed_out, sign_in_failed) are still recorded but left out of
+    every list, count and export unless `routine=true`; the area "Sign-in & security" is now
+    "Security" (sign-in blocks, private data protected)
+  - each entry also has `event` (a short name for the badge: "Access granted", "Ticket assigned",
+    "Person updated"…), `target_type_label` ("Person", "Ticket", "Access request"…) and a fourth
+    tone, `info`, for hand-overs and edits
+  - filters: `actor_id`, `action`, `period=24h`, custom `start` / `end`; search also matches ids
+  - new `GET /api/admin/audit-log/overview` (cards + filter choices) and
+    `GET /api/admin/audit-log/export.csv` (same filters, max 10,000, spreadsheet-safe)
+- **Frontend** (`pages/dashboard/AuditLog.tsx`, rewritten; `.audit__*` in `global.css`):
+  - four cards: Total events, Last 24 hours, People, People & access changes
+  - filters: time range (24 hours, 7 days by default, 30 days, all, custom dates), Who, Event type
+    (grouped by area), search, Clear filters
+  - table: When (time ago + date), Who (initials, name, role), Event (coloured badge + the
+    sentence), Target (kind + name), Details; "Load more"; Refresh; Export CSV
+  - "N new events · Show" instead of moving the list
+  - side panel: Who, When, Where, Affected, Why, What changed (Before struck through → After),
+    more details, entry id
+- **Tests**: `test_audit_log.py`: 3 new (overview leaves out sign-ins; filter by who / event /
+  dates; CSV export), existing ones updated to ask for sign-ins with `routine=true` and the
+  "Security" label; `test_paging.py`: the whole-log check uses `routine=true`, the action filter
+  picks the most common shown action. 47 passed with `test_manager_role.py`.
+- **Checked in Chrome**: desktop and phone, light and dark: no sign-ins shown, axe clean (also with
+  the panel open), no sideways scroll (after containing the rows' screen-reader text), no errors;
+  event filter, panel (focus in, Esc closes, focus returns), custom dates and Clear filters work.
+- **Note**: the log still holds entries from earlier test runs ("ZZ …" people); `make reset-demo`
+  clears them.
+- **Then**: Refresh shows that it worked even when nothing changed: the icon spins and the button
+  says "Refreshing…", then "· Updated 1:33:09 PM" appears next to the count.
+
+### 2026-11-29 — Control Room: "Live activity", one row per question (replaces the step feed)
+- **Why**: operator: the Live feed showed nothing until someone chatted, and then one line per agent
+  step (6–7 lines for a single question), repeating "Recent conversations": clumsy. Chosen: one
+  line per question.
+- **Now**: the Live feed and Recent conversations are one panel, **Live activity**
+  (`pages/dashboard/ControlRoom.tsx`). Each question is one row:
+  - who asked (initials, name, how long ago) and the question
+  - the agents that handled it, as icons in order, with a ring on the one working right now
+  - its outcome: Working… / Answered / Done (a task) / Ticket raised / Waiting for approval /
+    Waiting for their reply / Failed, or **Stopped** for a question cut off mid-answer (no step for
+    2 minutes; before, it said "running" forever)
+  - Replay (a real button) opens the step-by-step replay beside the list, as before
+
+  The header says "1 question being answered right now" or "All quiet right now · last question
+  1h ago". The live stream (`GET /api/agents/live`, unchanged) marks the working agent and
+  refreshes the list (one refresh per burst of steps); a 30-second clock keeps times up to date.
+- **Backend**: `GET /api/agents/runs` also returns `agents` (in the order they first acted, without
+  the Feedback Agent, which acts on later ratings) and `last_event_at`. A first attempt the same day
+  (sending recent steps when the stream opens) was undone by hand; the live stream is as before.
+- **Also**: the 7 agent tiles fit in one row on a laptop (`minmax(135px, 1fr)`).
+- **Fixed the same day** (operator's screenshot): scrolled down, the page had a big blank area and
+  the navy sidebar stopped short. The rows' screen-reader-only text (absolutely positioned) escaped
+  the scrolling list and stretched the page to ~2,800 px. `.live__list` is now `position:
+  relative`, so the page is exactly as tall as its content. A sweep of every page for all 5
+  roles found no other page taller than its content.
+- **Checked in Chrome** (a throwaway person's question simulated step by step, removed afterwards):
+  the row appeared live as "Working…" with the IT Support Agent ringed, then turned "Answered";
+  Replay opens; Emma's cut-off chat shows "Stopped"; desktop, laptop and phone, light and dark:
+  axe clean, no sideways scroll, no errors.
+
+### 2026-11-28 — Makefile: short commands for everyday jobs
+- **Why**: operator: add a Makefile, clear and careful.
+- **What**: `Makefile` in the top folder, a shortcut only (it runs the existing poetry / npm /
+  script commands, which still work alone): `help` (default), `setup`, `dev`, `backend`, `frontend`,
+  `db-backup`, `migrate`, `reset-demo`, `check`, `test`, `eval`, `backup`.
+- **Careful parts**:
+  - `make dev` checks both ports first and explains if one is busy; each server runs in its own
+    process group (`setsid`) with no keyboard input, so it can't be paused waiting on the
+    terminal; Ctrl+C or one server stopping ends both and everything they started
+  - `migrate` always backs up the database first and stops if the backup fails
+  - `reset-demo` and `test` (which resets the demo data) ask "Type yes" first; `YES=1` skips;
+    without a terminal they cancel
+  - `check` changes no data
+- **Checked**: `help`; the busy-port refusal; "no" cancels `reset-demo` and `test`; `make dev` on
+  ports 8010 / 5180 (both up, frontend reaches its backend), then a real Ctrl+C through a terminal
+  (both stopped, ports free, nothing left), and a frontend crash (backend stopped too); `make
+  migrate` (backup `backups/db-20261128-165045.dump`, nothing to apply); `make check` passed. The
+  operator's own servers (8000 / 5174) were untouched.
+
+### 2026-11-28 — Desktop pop-ups for notifications (like a chat app), and the unread count in the tab title
+- **Why**: operator asked whether notifications pop up like WhatsApp; they only came in the bell
+  and by email. Option A chosen: desktop pop-ups while HelpDesk is open in a tab.
+- **How** (frontend only; no backend, database or polling change):
+  - new `notifications/desktopAlerts.ts` (browser Notification API) and
+    `notifications/DesktopAlertsToggle.tsx` (the "Pop-ups on this computer" switch, at the bottom
+    of the bell panel and on My profile, whose card is now "Notifications": Email me + Pop-ups)
+  - off until the person turns it on, per browser; the browser asks permission once; a blocked
+    or unsupported browser is explained in words
+  - a pop-up only when HelpDesk is open but you're in another tab or app; it shows the title only,
+    with "Click to open it in Ampera HelpDesk", never details (same rule as HR-case emails); click
+    opens the same page as the bell
+  - only notifications that arrive after the tab opened; more than 3 at once become one summary;
+    no duplicates across tabs (ids kept in localStorage, plus the browser `tag`)
+  - every browser call is wrapped, so a failing pop-up can't affect the bell
+  - tab title shows unread count, e.g. "(2) Overview · Ampera HelpDesk": `store/unreadStore.ts`,
+    set by `NotificationBell.tsx`, used by `DashboardLayout.tsx` (title now set in its own effect,
+    so a new count never moves focus)
+- **Not included**: pop-ups with HelpDesk closed (needs hosting + push), Teams messages.
+- **Checked in Chrome** (a throwaway user and test notifications, removed afterwards; the
+  browser's permission prompt stood in by a recorder): switch on → confirmation pop-up; in another
+  tab one new → one pop-up with title only; five new → one summary; looking at HelpDesk → none; click
+  → opens its page; off → none; two tabs → one pop-up; tab title count; axe clean with the bell
+  open and on My profile; no console errors.
+
+### 2026-11-28 — Tracker: the last step says the outcome
+- **Why**: operator: "Decided" read as if it meant granted.
+- **Now**: access requests end in **Granted** (or **Not granted**, red cross), leave in **Approved**
+  (or **Declined**); the access status badge says Granted / Not granted (`routers/track.py`).
+  `test_track.py` updated; 4 pass.
+
+### 2026-11-28 — Track my requests (in My requests): tickets, access and leave together
+- **Why**: operator: tracking like Request Hub; in the same page, simple and professional.
+- **Backend**: new `GET /api/track` (`routers/track.py`, registered in `main.py`): the person's
+  tickets, access requests (reusing `approvals.my_requests`) and leave in one list, each with a
+  status label, steps (ticket: Raised → With IT support / HR → In progress → Solved; access: Asked
+  → With <approver> → Granted / Not granted; leave: Asked → With HR → Approved / Declined) and a timeline. Ticket timelines use
+  public events only; several hand-overs in a row show only the last; "raised" comes first when
+  times tie. Who decided an access request comes from the audit log. No migration.
+- **Frontend**: `pages/dashboard/MyRequests.tsx` rewritten as the tracker: filters In progress /
+  Finished / All (with counts), compact rows (icon, title, kind · ref · updated, step bar, status,
+  Details), the timeline and "Open ticket" on Details, and the existing "Send again with more
+  detail" for rejected access requests. Types `TrackItem` / `TrackResponse` in `api/types.ts`;
+  `.track__*` styles in `global.css`.
+- **Tests**: new `backend/tests/test_track.py` (4, throwaway people): all three kinds with steps,
+  internal notes never shown, who decided and why, finished counts, only my own requests, sign-in
+  required. 15 passed with `test_approval_resubmit.py`.
+- **Checked in Chrome**: Emma, Maya and Ivan on desktop and phone, light and dark: axe clean, no
+  sideways scroll, no errors; Details opens the timeline and the ticket link.
+
+### 2026-11-28 — My profile redesigned: one screen, icons, simpler
+- **Why**: operator: make the profile page clean, more professional and simple, on a single screen
+  with icons.
+- **Now** (`pages/dashboard/Profile.tsx`, styles `.profile__tiles` / `.profile__cards` /
+  `.profile__segments` in `global.css`, replacing `.profile__layout`):
+  - a header card: initials, name, job title · department, and the role with what it can do
+  - detail tiles with icons: work email, department, job title, reports to (and who approves),
+    your team (managers), member since; 3 across, 2 on a tablet, 1 on a phone
+  - **Password** card: "Change password" opens the form only when asked (Cancel closes it); the
+    previous sign-in is shown here
+  - **Email notifications** card: a three-way switch (Important only / Everything / Never), real
+    radio buttons, stacked on phones
+  - the duplicate "Full name" row and the long section headings are gone
+- **Checked in Chrome**: all 5 roles, desktop (fits on one screen) and phone, light and dark: axe
+  clean (the details are a valid definition list: each icon sits inside its label), no sideways
+  scroll, no errors; password form opens, takes focus and closes; the email switch saves.
+
+### 2026-11-28 — Back goes back, and your chat waits for you
+- **Why**: operator: "every day: I'm chatting, go to another page, and coming back sends me to the
+  Overview. Back should go where I was."
+- **Cause**: the back arrow in every page header was fixed to `/app/overview`, and the Assistant
+  forgot the open chat when you left it (it started empty on return).
+- **Back arrow** (`components/dashboard/DashboardHeader.tsx`, new `layouts/appHistory.ts`,
+  `DashboardLayout.tsx` records each app page): steps back to the page you came from (browser
+  history, so a chat or ticket comes back as it was). If there is no app page behind you (first page
+  after signing in, a reload, a new tab), it goes to Overview, so it never leaves the app. Its label
+  says which ("Back to the previous page" / "Back to Overview").
+- **Assistant** (`pages/dashboard/Assistant.tsx`): the open chat is kept in the address (`?c=`) and
+  remembered for the browser tab (sessionStorage, per person), so the back arrow and the sidebar's
+  "Ask the Assistant" both reopen it. "New chat" forgets it. A remembered chat that no longer exists
+  (only 10 are kept) quietly starts a new one. A `?c=` link, a prefilled question (`?q=`) or a ticket
+  (`?ticket=`) still win.
+- **Checked in Chrome** (a throwaway user, removed afterwards with its chat): Tickets → back →
+  Overview; chat → Tickets → back → the same chat; Overview → sidebar Assistant → the same chat; New
+  chat → leave → return → empty; a page opened directly → "Back to Overview". No console errors.
+
+### 2026-11-28 — My profile for every role (like Request Hub's profile)
+- **Why**: operator: a profile with each person's details for every role, like Request Hub
+  (`/settings`: name, e-mail, role, department + change password). Choices in `docs/06_DECISIONS.md`.
+- **Backend**: new `GET /api/profile` (`routers/profile.py`, registered in `main.py`): the person's
+  own record only: name, email, role, department, title, member since, who they report to and
+  whether that person still approves, the previous sign-in (from the audit log), and team size for
+  managers. `POST /api/auth/change-password` now also serves a normal change: its messages say
+  "temporary" only in a temporary-password session. No migration.
+- **Frontend**: new `pages/dashboard/Profile.tsx` at `/app/profile` (route in `routes.tsx`). The
+  sidebar name card is now a link to it (`DashboardLayout.tsx` + `.profileLink` styles), and the tab
+  title says "My profile". Panels: My details, Change password, Email notifications (choices
+  shared with the bell via the exported `EMAIL_CHOICES`). `MyProfile` type in `api/types.ts`;
+  `.profile__layout` in `global.css`.
+- **Tests**: new `backend/tests/test_profile.py` (6, throwaway people, removed again): own details,
+  manager team size, former manager no longer approves, previous sign-in, sign-in required, and a
+  full password change (wrong current, same, too weak, then success, audit entry, old password
+  refused). 30 passed with `test_auth_api.py` and `test_login_security.py`.
+- **Checked in Chrome**: My profile for all 5 roles on desktop and phone, light and dark: no
+  sideways scroll, no console errors, axe WCAG 2.2 AA clean. Clicking your name opens it (desktop
+  and phone menu).
+- **Note**: running `test_auth_api.py` / `test_login_security.py` alone left ~45 sign-in audit
+  entries for demo accounts (those files rely on the full suite's demo reset at the end).
+
+### 2026-11-28 — Manager role: managers approve their team's access requests
+- **Why**: operator: add a manager role ("managers also useful for our helpdesk"), built carefully,
+  with a clear, professional Overview. Plan agreed in `CONVERSATIONS.md`; decision in
+  `docs/06_DECISIONS.md`.
+- **Database**: migration `0023_manager_role.sql` (backup first:
+  `backups/db-before-manager-role-20261128-132354.dump`): `users_role_check` allows `manager`.
+  `users.manager_id` (from `0001`) is "Reports to".
+- **Who approves**: `directory.pick_access_approver(requester_id)` returns the requester's active
+  manager, else the least-busy active admin. Used by `it_system.request_access` and by resubmitting
+  (`routers/approvals.py`). The assistant says "waiting on your manager (Maya Manager)" or "an
+  admin". The requester's bell names the decider ("Manager" or "IT Administration").
+- **Who may decide**: unchanged rule: the person it is addressed to, or any admin. `GET
+  /api/approvals` already listed only what is addressed to a non-admin; it now also returns
+  `approver_name` / `approver_role`.
+- **New endpoint** `GET /api/manager/overview` (`routers/manager.py`, manager only): direct
+  reports, their approved leave for the next 30 days (type and dates, never the reason), requests
+  waiting, the last 5 decisions.
+- **People page** (`routers/users.py`): role Manager; "Reports to" on add / edit (must be an active
+  manager, not themselves, not one of their own reports: 422); `managers` in the list. When the
+  line changes (new manager, manager demoted or deactivated), waiting requests move to whoever
+  approves now, that person is told, and the audit entry records it ("Changed Emma Employee's
+  manager", "(empty) → Maya Manager", requests moved).
+- **Frontend**: manager sidebar = employee pages + Approvals; new `ManagerOverview`
+  (`components/dashboard/RoleOverviews.tsx`): four tiles, "Waiting for your approval" with Review,
+  "Your recent decisions", "Who's away" (Today / Next 7 days / Later), "Your team" (In today /
+  Away until), then "Your recent chats". Approvals page in manager wording without the scope
+  switch; admins see "Waiting on Maya Manager (their manager)" under All requests. People form:
+  Manager role + "Reports to". Manager assistant welcome (common requests + approvals card),
+  Tickets copy, Login demo button "Maya — Manager", "your manager approves" on My requests and
+  Landing.
+- **Demo**: `demo_data.py` adds Maya Manager (`maya.manager@acme.test`, Operations, Team Manager)
+  leading Emma, Priya and Aiden; seeded access requests are addressed to / decided by Maya. On the
+  live database, Maya was added without a reset and the 3 waiting requests moved to her (she was
+  notified).
+- **Tests**: new `backend/tests/test_manager_role.py` (19, throwaway people, all removed again):
+  routing, admin fallback, inactive / former manager, Overview content and privacy, manager-only
+  access, 6 forbidden HR / report / admin endpoints, deciding only their team's, resubmit, People
+  "Reports to" checks and audit, re-routing on manager change / demotion / deactivation. Updated
+  for the new rule (not removed): `test_approval_resubmit.py` (Emma's requests go to Maya),
+  `test_ticket_visibility.py` (approver is admin or manager; the only manager is Maya),
+  `test_users.py` (`owner` instead of `manager` as the invalid role), `test_agents_graph.py`
+  (approver role manager). 124 passed in the related files with `--noconftest`; demo chats
+  unchanged.
+- **Checked in Chrome**: Maya's Overview, Approvals and Assistant, Alex's People (form with
+  "Reports to") and Approvals (All requests), Emma's Overview and My requests; desktop and phone,
+  light and dark: no sideways scroll, no console errors, axe WCAG 2.2 AA clean.
+- **Also fixed (found by the same check, already there before)**: on IT support's Overview in dark
+  mode, the "⚠ Overdue" pill in "Next up" was white on near-white (contrast 1.09:1). It now uses
+  the danger colour as background with the on-accent text colour, readable in all four themes.
+- **Left in place**: 44 audit entries from two test runs whose clean-up failed half-way (test
+  sign-ins, test access requests, Alex's People edits on test people). Deleting audit rows was
+  refused by the safety check, so the operator decides.
+
+### 2026-11-28 — Clean-up: unused code, packages and files removed (no behaviour change)
+- **Why**: operator: delete unnecessary code and files, carefully, without changing anything.
+- **How it was found**: a parse-based scan for unused imports, unreferenced functions and constants
+  (checked against the whole backend, tests and `pyproject.toml`), and for files nothing imports.
+  On the frontend, `tsc --noUnusedLocals --noUnusedParameters` (flags for one run only; config
+  unchanged), plus a scan for unused files, exports and CSS classes. Every hit was read in
+  context first. Dynamic class names (`role-welcome__starter--${variant}`) and exports used inside
+  their own file were kept.
+- **Removed, backend**:
+  - unused imports: `Any` (`agents/events.py`), `REPO_ROOT` (`cli.py`), `contextmanager`
+    (`db.py`), `re` (`rag/chunker.py`)
+  - unused code: `db.session_scope`, `directory.find_users_by_name_fragment`,
+    `notify.EMAIL_PREFERENCES`, `observability.is_enabled`, `chunker.TARGET_WORDS_MIN` /
+    `HEADING_RE`, `security.PASSWORD_RULES`, `seed/generators/ops.OTHER_QUERIES`,
+    `understand.OUT_OF_SCOPE`
+  - fixed: a "\_" pattern in `routers/conversations.py` that made Python warn (same SQL text)
+- **Removed, frontend**:
+  - `HealthResponse` (`api/types.ts`), `AGENT_COLORS` / `AGENT_NAMES` (`design/agents.ts`),
+    `fadeIn` / `scaleIn` / `slideInRight` / `prefersReducedMotion` (`design/motion.ts`), an unused
+    `statusTone` (`HrInsights.tsx`)
+  - **7 unused packages**: 4 fonts (Inter, JetBrains Mono, Plus Jakarta Sans, Space Grotesk; the
+    app uses Montserrat + OpenDyslexic), `@react-three/drei`, `@react-three/postprocessing`
+    (left from the removed 3D scene) and `gsap`. That took 58 installed packages out of
+    `node_modules`.
+  - the broken `npm run lint` script (eslint was neither installed nor configured)
+- **Docs**: `docs/04_FRONTEND.md` no longer describes removed files as current. The 3D scene
+  parts, `ReduceMotionToggle`, `Team.tsx` and `RoboCompanion` are marked removed, and the activity
+  panel / motion / event-mapping lines describe what exists now.
+- **Files**: no tests touched. Only one file deleted: the empty, unused `backend/app/schemas/__init__.py`
+  (operator: "delete the empty file"). `frontend/tts-debug.png` is not empty, so it stays.
+- **Kept on purpose**: every backend package (`python-dotenv` is used by the settings loader,
+  `langchain-core` is pinned for LangGraph), backups, phase docs (history), intentional
+  diagnostic `print`s, and `.claude/settings.local.json` (the operator's attribution setting).
+- **Checked**: all backend files compile with no warnings and the app imports. The frontend
+  production build passes (`tsc -b && vite build`). **304 tests passed** across 16 test files run
+  with `--noconftest`. Their leftover audit rows were removed, and the data matches the
+  snapshot taken before.
+
 ### 2026-11-28 — Phones and tablets: action buttons no longer cut off
 - **Why**: the operator asked whether the app works on every screen. A sweep of every sidebar page
   for all 4 roles plus the landing and sign-in pages, at 7 sizes (360, 390, 768, 1024, 1280, 1440,

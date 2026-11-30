@@ -21,5 +21,15 @@ cd backend && poetry install && poetry run migrate && poetry run seed && poetry 
 cd frontend && npm install && npm run dev   # separate terminal
 ```
 Open `http://localhost:5173`. Demo accounts (password `Demo@1234` for all): `emma.employee@
-acme.test`, `ivan.it@acme.test`, `hannah.hr@acme.test`, `alex.admin@acme.test`. Full detail
-in `docs/05_RUNBOOK.md`.
+acme.test`, `maya.manager@acme.test`, `ivan.it@acme.test`, `hannah.hr@acme.test`,
+`alex.admin@acme.test`. Full detail in `docs/05_RUNBOOK.md`.
+
+Shortcut with `make` (from the top folder; `make` alone lists everything):
+```bash
+make setup        # install backend + frontend
+make migrate      # backs up the database first, then applies migrations
+make dev          # backend + frontend together; Ctrl+C stops both
+make check        # types + production build + backend loads (changes no data)
+make reset-demo   # put the demo data back (asks first)
+make test         # every backend test; ends by resetting the demo data (asks first)
+```

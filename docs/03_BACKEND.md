@@ -1,7 +1,8 @@
 # 03 — Backend
 
 Endpoint table and router list updated 2026-11-23 against the code (roles are now
-`employee|it_support|hr|admin`; there is no manager role). The Phase 1-4 module descriptions
+`employee|manager|it_support|hr|admin`; the `manager` role, added 2026-11-28, approves its team's
+access requests and is not the old ticket-working role). The Phase 1-4 module descriptions
 below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
 
 ## Modules (Phase 1 state)
@@ -130,9 +131,9 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | POST | `/api/auth/logout` | any | — | `{success}`; records `signed_out` in the audit log (the token itself is dropped by the browser). `POST /api/auth/login` records `signed_in` / `sign_in_failed` (with the reason and IP) |
 | POST | `/api/chat/stream` | any | `{message, conversation_id?}` | SSE event stream (`docs/01_ARCHITECTURE.md`). `conversation_id` must be the caller's own existing chat, else 404 "This chat is no longer available…". The person's message and the assistant's final answer / questions back are saved to the chat (a temporary password never is: the final event's internal `history_answer` is saved instead and stripped before sending). |
 | GET | `/api/runs/{id}/events` | own run, or hr/admin, or it_support for runs linked to a ticket they can see | — | `{run_id, status, events}` |
-| GET | `/api/approvals` | own (as approver), admin sees all (admin decides access requests) | `?status=&scope=mine` (`mine` = addressed to me) | list of approvals, each with `attempt`, `resubmitted_from`, `previous_reason`, `previous_payload` |
+| GET | `/api/approvals` | own (as approver: a manager sees only their team's), admin sees all | `?status=&scope=mine` (`mine` = addressed to me) | list of approvals, each with `approver_name`, `approver_role`, `attempt`, `resubmitted_from`, `previous_reason`, `previous_payload` |
 | GET | `/api/approvals/mine` | anyone (own) | — | my access requests: status, `approver_name`, `comment` (reason), `attempt`, `resubmitted`, `can_resubmit` |
-| POST | `/api/approvals/{id}/resubmit` | the requester, on a rejected access request not resent yet, under 3 attempts | `{justification (10-1000 chars), access_level? (read/write/admin)}` | my requests; a new pending approval linked by `resubmitted_from`, to the same admin if active; bell to the approver |
+| POST | `/api/approvals/{id}/resubmit` | the requester, on a rejected access request not resent yet, under 3 attempts | `{justification (10-1000 chars), access_level? (read/write/admin)}` | my requests; a new pending approval linked by `resubmitted_from`, to the requester's manager (else the same admin if active); bell to the approver |
 | POST | `/api/approvals/{id}/decide` | must be the approval's `approver_id`, or admin | `{decision, comment?}` | `{approval_id, status}` |
 | POST | `/api/feedback` | own run, or admin | `{run_id, rating, resolved, comment?}` | `{reward, updated_bandit}` |
 | POST | `/api/conversations` | any | `{title?}` | created conversation row; then removes the caller's chats beyond the 10 most recent (never one still waiting on something; runs are kept) |
@@ -170,17 +171,22 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | GET | `/api/hr/leave-requests` | hr/admin | `?status=` | list of leave requests |
 | PATCH | `/api/hr/leave-requests/{id}/decide` | hr/admin | `{decision}` | `{id, status}` — approving increments the matching `leave_balances.used_days` |
 | GET | `/api/agents/runs` | admin | `?limit=` | recent `agent_runs` across every user, with requester name |
-| GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` (max 100) | newest entries (the admin Overview's latest few), same shape as below |
-| GET | `/api/admin/audit-log/paged` | admin | `?page=&category=&q=&period=today\|7d\|30d\|90d\|all&action=&actor_id=` | `{items, total, page, page_size: 25}`, newest first. Each item: `id, ts, actor_id, actor_name, actor_role, actor_email, action, category, category_label, target_type, target_id, target_label, text, note, tone, where, why, changes [{field, before, after}], changes_missing, facts [[label, value]], ip` (`text` is the plain sentence from `app/audit_text.py`; a blocked message's words and ticket note text are never included). No filters = the whole log |
-| GET | `/api/admin/audit-log/new` | admin | `?since=<iso>&category=&q=&period=` | `{count}` of matching entries after `since`: the page's 15-second live check |
+| GET | `/api/admin/audit-log` | admin | `?action=&actor_id=&limit=` (max 100)`&routine=` | newest entries (the admin Overview's latest few), same shape as below |
+| GET | `/api/admin/audit-log/paged` | admin | `?page=&category=&q=&period=24h\|today\|7d\|30d\|90d\|all&start=&end=&action=&actor_id=&routine=` | `{items, total, page, page_size: 25}`, newest first. Each item: `id, ts, actor_id, actor_name, actor_role, actor_email, action, event, category, category_label, target_type, target_type_label, target_id, target_label, text, note, tone (success\|danger\|info\|neutral), where, why, changes [{field, before, after}], changes_missing, facts [[label, value]], ip` (`text` is the plain sentence from `app/audit_text.py`, `event` the short badge name; a blocked message's words and ticket note text are never included). `q` matches who, the target or its id. Routine sign-ins / sign-outs / failed sign-ins (`ROUTINE_ACTIONS`) are recorded but left out unless `routine=true` (since 2026-11-29); with `routine=true` and no filters it is the whole log |
+| GET | `/api/admin/audit-log/new` | admin | `?since=<iso>` + the same filters | `{count}` of matching entries after `since`: the page's 15-second live check |
+| GET | `/api/admin/audit-log/overview` | admin | — | `{summary: {total, last_24h, people, changes}, actors [{id, name, role}], events [{action, label, category, category_label}]}`: the Audit Log's cards and filter choices, routine sign-ins left out |
+| GET | `/api/admin/audit-log/export.csv` | admin | the same filters | CSV (UTF-8 with BOM, newest first, at most 10,000): When, Who, Role, Event, What happened, Area, Target type, Target, Where, Why; text cells starting with = + - @ are prefixed with an apostrophe |
 | GET | `/api/admin/audit-log/categories` | admin | — | `[{key, label}]` areas for the filter |
-| GET | `/api/admin/users` | admin | `?q=&role=&state=active\|deactivated\|all` | `{people: [...], departments}`; each person has `first_sign_in_pending` (still on a temporary password) |
-| POST | `/api/admin/users` | admin | `{name, email, role, department, title?}` | `{person, temporary_password, expires_at}` (201): password shown once, works 7 days, must be changed at first sign-in; standard leave balances created; 409 email taken |
-| PATCH | `/api/admin/users/{id}` | admin (not your own role) | any of `{name, email, role, department, title}` | `{person, released}`; a role change puts open tickets / HR cases the new role can't work back in the queue |
-| POST | `/api/admin/users/{id}/deactivate` | admin (not yourself; never the last active admin) | — | `{person, released}`: signed out at once, open tickets and HR cases back in the team queue |
+| GET | `/api/admin/users` | admin | `?q=&role=&state=active\|deactivated\|all` | `{people: [...], departments, managers}`; each person has `first_sign_in_pending` (still on a temporary password), `manager_id`, `manager_name`; `managers` = active managers for "Reports to" |
+| POST | `/api/admin/users` | admin | `{name, email, role, department, title?, manager_id?}` | `{person, temporary_password, expires_at}` (201): password shown once, works 7 days, must be changed at first sign-in; standard leave balances created; 409 email taken |
+| PATCH | `/api/admin/users/{id}` | admin (not your own role) | any of `{name, email, role, department, title, manager_id}` (`manager_id: null` = no manager) | `{person, released, requests_moved}`; a role change puts open tickets / HR cases the new role can't work back in the queue; "Reports to" must be an active manager, not themselves, not someone who reports to them (422); waiting access requests move to the new approver (a demoted manager's go to an admin), who is told |
+| POST | `/api/admin/users/{id}/deactivate` | admin (not yourself; never the last active admin) | — | `{person, released, requests_moved}`: signed out at once, open tickets and HR cases back in the team queue, access requests waiting on them re-routed |
+| GET | `/api/manager/overview` | manager | — | `{today, away_days, team, away, waiting, recent_decisions}`: their direct reports (name, title, department, `away_until`), approved leave of those reports from today to +30 days (type and dates, never the reason), access requests waiting on them, their 5 latest decisions (`routers/manager.py`) |
+| GET | `/api/profile` | any signed-in person (own record only) | — | My profile, read-only: `{name, email, role, department, title, joined_at, manager_name, manager_approves, previous_sign_in, team_size}`; `previous_sign_in` = the `signed_in` audit entry before the current one; `team_size` for managers only (`routers/profile.py`) |
+| GET | `/api/track` | any signed-in person (own requests only) | — | My requests tracker: `{items, counts: {open, finished}}`; each item `{kind: ticket\|access\|leave, id, title, ref, created_at, updated_at, state: open\|done\|declined, status_label, steps [{label, state: done\|current\|todo\|failed}], timeline [{at, text}], link, access}`; in-progress first, then latest activity. Ticket timelines use only public events (never internal notes); repeated hand-overs collapse to the last; `access` is the `/api/approvals/mine` row for resubmitting (`routers/track.py`) |
 | POST | `/api/admin/users/{id}/reactivate` | admin | — | `{person}` |
 | GET | `/api/admin/audit-log/actions` | admin | — | distinct `action` values seen so far |
-| POST | `/api/auth/change-password` | any (also the limited session after a temporary password) | `{current_password, new_password}` | new full `{access_token, token_type, user}` |
+| POST | `/api/auth/change-password` | any (also the limited session after a temporary password; anyone from My profile) | `{current_password, new_password}` | new full `{access_token, token_type, user}`; error wording says "temporary" only for a temporary-password session; audit `change_password` |
 | POST | `/api/auth/forgot-password` | anyone (no sign-in) | `{email}` | `{message}`: always the same; if the email has an active account, a 6-digit code (10 min, once) goes to that work email in the background. 400 for something that isn't an email; 429 after 3 per email / 20 per computer in 15 min |
 | POST | `/api/auth/forgot-password/reset` | anyone (no sign-in) | `{email, code, new_password}` | `{success}`; sets the HelpDesk password (normal rules), clears the sign-in lockout, bell + email to the person. 400 "That code isn't right, or it has expired" for any wrong / old / used code (counts as a failed sign-in; 5 wrong tries end the code) |
 | POST | `/api/auth/forgot-password/it-help` | anyone (no sign-in) | `{email}` | `{message}`: always the same; for an active account with no such ticket open, a high-priority IT ticket (`helpdesk_password`) and a bell + email to the person. 429 after 2 per email in 15 min |
@@ -232,7 +238,7 @@ fields in favor of the authenticated identity.
   user prompt (built in `app/agents/knowledge_agent.py::answer_from_knowledge`) is the question
   plus the top 3 retrieved chunks, separated by `---`.
 - **the Task Action Agent** (`app/agents/action.py::SYSTEM_PROMPT`): "call exactly one tool", resolve relative
-  dates, always explain that `request_access` needs an admin's approval. Tool schemas: `TOOLS` in
+  dates, always explain that `request_access` needs approval (their manager's, or an admin's). Tool schemas: `TOOLS` in
   the same file.
 - **the Privacy Agent** and **the Ticket Agent** have no LLM prompts (rules-based / template-based respectively).
 - **the Feedback Agent** has no LLM prompt (pure computation: `compute_reward` + LinUCB update).

@@ -110,14 +110,18 @@ def test_audit_pages_are_the_whole_log_newest_first():
     with get_engine().connect() as conn:
         count = conn.execute(text("SELECT count(*) FROM audit_log")).scalar_one()
         newest = [str(r) for r in conn.execute(text("SELECT id FROM audit_log ORDER BY ts DESC, id DESC")).scalars()]
-    pages, items = _all_pages("/api/admin/audit-log/paged", ALEX)
+    # routine=true: the whole log, routine sign-ins included (the page itself leaves those out).
+    pages, items = _all_pages("/api/admin/audit-log/paged?routine=true", ALEX)
     assert all(p["total"] == count and len(p["items"]) <= 25 for p in pages)
     assert [i["id"] for i in items] == newest
 
 
 def test_audit_action_filter_and_admin_only():
     with get_engine().connect() as conn:
-        action = conn.execute(text("SELECT action FROM audit_log GROUP BY action ORDER BY count(*) DESC LIMIT 1")).scalar()
+        # The most common action the page shows (routine sign-ins are left out of it).
+        action = conn.execute(text("""SELECT action FROM audit_log
+                                       WHERE action NOT IN ('signed_in', 'signed_out', 'sign_in_failed')
+                                       GROUP BY action ORDER BY count(*) DESC LIMIT 1""")).scalar()
     if action:
         _, items = _all_pages(f"/api/admin/audit-log/paged?action={action}", ALEX)
         assert items and all(i["action"] == action for i in items)

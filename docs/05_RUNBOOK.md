@@ -66,8 +66,8 @@ Every role lands on Overview after signing in.
 
 ## Resetting demo data
 **Before every demo:** `cd backend && poetry run reset-demo` (about a second). It puts back the
-small hand-written demo set — 6 people (Emma Employee is the main one; Priya Sharma and Aiden
-Ramirez; Ivan IT, Hannah HR, Alex Admin), ~27 past conversations, 11 tickets, 4 leave requests, 4
+small hand-written demo set — 7 people (Emma Employee is the main one; Priya Sharma and Aiden
+Ramirez; Maya Manager, who manages those three; Ivan IT, Hannah HR, Alex Admin), ~27 past conversations, 11 tickets, 4 leave requests, 4
 access requests and 1 private HR case — and removes anything created while clicking around. The
 knowledge base and golden questions are kept. Running the backend tests also ends with this reset.
 Start the backend with `poetry run dev` (not plain `uvicorn --reload`): it limits how long a

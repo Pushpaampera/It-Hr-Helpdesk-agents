@@ -1,4 +1,6 @@
-/** Approvals page (admin). Decides the real `access_request` approvals employees raise
+/** Approvals page (admins and managers). A manager sees and decides only the requests from the
+ * people who report to them (the backend lists only what is addressed to them); admins see every
+ * request and can step in on any. Decides the real `access_request` approvals employees raise
  * through the AI Assistant (Phase 9's the Task Action Agent agent) — this gives that pause/
  * resume flow a real UI instead of the direct-API calls Phase 9 verified it with. Deciding
  * resumes the paused agent run server-side (app/agents/graph.py::resume_after_approval). */
@@ -17,6 +19,7 @@ import UndoToast from "../../components/ui/UndoToast";
 import { fadeUp, staggerContainer } from "../../design/motion";
 import PageTransition from "../../design/pageTransition";
 import hover from "../../design/hoverEffects.module.css";
+import { useAuthStore } from "../../store/authStore";
 
 function statusTone(status: string): "success" | "warning" | "danger" {
   if (status === "approved") return "success";
@@ -25,9 +28,11 @@ function statusTone(status: string): "success" | "warning" | "danger" {
 }
 
 export default function Approvals() {
+  const isManager = useAuthStore((s) => s.user?.role === "manager");
   const [approvals, setApprovals] = useState<Approval[] | null>(null);
   const [statusFilter, setStatusFilter] = useState("pending");
-  // "Waiting for me": only the requests addressed to me. "All": every admin's.
+  // "Waiting for me": only the requests addressed to me. "All requests" (admins only): everyone's,
+  // including those waiting on a manager.
   const [scope, setScope] = useState<"mine" | "all">("mine");
   const [error, setError] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
@@ -83,13 +88,18 @@ export default function Approvals() {
   return (
     <PageTransition routeKey="approvals">
     <div>
-      <DashboardHeader title="Approvals" subtitle="Access requests the AI Assistant escalated for your sign-off." />
-      <InfoBanner id="approvals">
-        Access requests the AI's Assistant paused mid-conversation, waiting on your decision. Approving or rejecting resumes that employee's conversation automatically.
+      <DashboardHeader
+        title="Approvals"
+        subtitle={isManager ? "Access requests from your team, waiting for your decision." : "Access requests the AI Assistant escalated for your sign-off."}
+      />
+      <InfoBanner id={isManager ? "approvals-manager" : "approvals"}>
+        {isManager
+          ? "When someone in your team asks the AI Assistant for access to a system, the request comes to you. Approving or rejecting tells them right away; a rejection needs a short reason."
+          : "Access requests the AI's Assistant paused mid-conversation, waiting on your decision. Approving or rejecting resumes that employee's conversation automatically. Requests from a manager's team go to that manager; you can still decide any of them."}
       </InfoBanner>
 
-      <div role="group" aria-label="Whose requests" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
-        {([["mine", "Waiting for me"], ["all", "All admins"]] as const).map(([key, label]) => (
+      {!isManager && <div role="group" aria-label="Whose requests" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
+        {([["mine", "Waiting for me"], ["all", "All requests"]] as const).map(([key, label]) => (
           <button
             key={key}
             onClick={() => setScope(key)}
@@ -104,7 +114,7 @@ export default function Approvals() {
             {label}
           </button>
         ))}
-      </div>
+      </div>}
       <div role="group" aria-label="Status" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)", flexWrap: "wrap" }}>
         {["pending", "approved", "rejected"].map((s) => (
           <button
@@ -127,7 +137,7 @@ export default function Approvals() {
         <Panel style={{ padding: "var(--space-5)" }}>Loading...</Panel>
       ) : approvals.length === 0 ? (
         <Panel style={{ padding: "var(--space-5)" }}>
-          <p style={{ fontSize: "0.8125rem" }}>{scope === "mine" ? `No ${statusFilter} requests addressed to you.` : `No ${statusFilter} approvals.`}</p>
+          <p style={{ fontSize: "0.8125rem" }}>{isManager ? `No ${statusFilter} requests from your team.` : scope === "mine" ? `No ${statusFilter} requests addressed to you.` : `No ${statusFilter} approvals.`}</p>
         </Panel>
       ) : (
         <motion.div initial="hidden" animate="visible" variants={staggerContainer()} style={{ display: "grid", gap: "var(--space-4)" }}>
@@ -155,6 +165,8 @@ export default function Approvals() {
                   )}
                   <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
                     Requested {new Date(a.created_at).toLocaleString()}
+                    {!isManager && scope === "all" && a.approver_name &&
+                      ` · ${a.status === "pending" ? "Waiting on" : "Addressed to"} ${a.approver_name}${a.approver_role === "manager" ? " (their manager)" : ""}`}
                     {a.decided_at && ` · Decided ${new Date(a.decided_at).toLocaleString()}`}
                   </p>
                 </div>

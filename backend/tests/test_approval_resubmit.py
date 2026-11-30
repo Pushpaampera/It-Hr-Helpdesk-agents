@@ -1,5 +1,6 @@
 """Resubmitting a rejected access request and the approver's "Waiting for me" list
-(routers/approvals.py, migration 0019). Uses the seeded demo accounts; every request made here
+(routers/approvals.py, migration 0019). Emma reports to Maya Manager, so her requests (and a
+resubmitted one) go to Maya; an admin can still decide them. Uses the seeded demo accounts; every request made here
 (and its notifications and audit rows) is deleted again, so the demo requests stay as they are."""
 import uuid
 
@@ -17,6 +18,7 @@ pytestmark = pytest.mark.skipif(not check_db_connection()[0], reason="requires a
 client = TestClient(app)
 PASSWORD = "Demo@1234"
 EMMA, PRIYA, ALEX, IVAN = "emma.employee@acme.test", "priya.sharma@acme.test", "alex.admin@acme.test", "ivan.it@acme.test"
+MAYA = "maya.manager@acme.test"
 _tokens: dict[str, dict] = {}
 
 
@@ -68,27 +70,27 @@ def test_my_requests_lists_only_my_own(system):
     mine = client.get("/api/approvals/mine", headers=_h(EMMA)).json()
     row = next(r for r in mine if r["id"] == aid)
     assert row["status"] == "rejected" and row["comment"] == "Read access is enough for that."
-    assert row["can_resubmit"] is True and row["attempt"] == 1 and row["approver_name"] == "Alex Admin"
+    assert row["can_resubmit"] is True and row["attempt"] == 1 and row["approver_name"] == "Maya Manager"
     assert aid not in {r["id"] for r in client.get("/api/approvals/mine", headers=_h(PRIYA)).json()}
 
 
 # ---------- resubmitting ----------
 
-def test_resubmit_makes_a_new_linked_request_to_the_same_admin(system):
+def test_resubmit_makes_a_new_linked_request_to_the_same_approver(system):
     aid = _rejected(system)
     res = _resubmit(aid)
     assert res.status_code == 200, res.text
     mine = {r["id"]: r for r in res.json()}
     assert mine[aid]["resubmitted"] is True and mine[aid]["can_resubmit"] is False
     new = next(r for r in mine.values() if r["resubmitted_from"] == aid)
-    assert new["status"] == "pending" and new["attempt"] == 2 and new["approver_name"] == "Alex Admin"
+    assert new["status"] == "pending" and new["attempt"] == 2 and new["approver_name"] == "Maya Manager"
     assert new["payload"]["access_level"] == "read" and new["payload"]["system"] == system
     assert new["payload"]["justification"] == "Read access to export the Q3 sales data, for 2 weeks."
     with get_engine().connect() as conn:
         request = conn.execute(text("SELECT access_level, status FROM access_requests WHERE approval_id = :a"),
                                {"a": new["id"]}).mappings().one()
         bell = conn.execute(text("""SELECT title, body FROM notifications WHERE user_id = :u AND body LIKE :b
-                                    ORDER BY created_at DESC LIMIT 1"""), {"u": _id(ALEX), "b": f"%{system}%"}).mappings().one()
+                                    ORDER BY created_at DESC LIMIT 1"""), {"u": _id(MAYA), "b": f"%{system}%"}).mappings().one()
         audit = conn.execute(text("SELECT action FROM audit_log WHERE target_id = :a"), {"a": new["id"]}).scalars().all()
     assert dict(request) == {"access_level": "read", "status": "pending"}
     assert "asked again" in bell["title"] and "Read access is enough for that." in bell["body"] and "attempt 2" in bell["body"]
@@ -141,11 +143,11 @@ def test_three_attempts_at_most(system):
 def test_waiting_for_me_shows_the_attempt_and_the_earlier_reason(system):
     aid = _rejected(system)
     new_id = next(r for r in _resubmit(aid).json() if r["resubmitted_from"] == aid)["id"]
-    waiting = client.get("/api/approvals?status=pending&scope=mine", headers=_h(ALEX)).json()
+    waiting = client.get("/api/approvals?status=pending&scope=mine", headers=_h(MAYA)).json()
     row = next(r for r in waiting if r["id"] == new_id)
     assert row["attempt"] == 2 and row["previous_reason"] == "Read access is enough for that."
     assert row["previous_payload"]["access_level"] == "admin"
-    assert all(r["approver_id"] == _id(ALEX) for r in waiting)
+    assert all(r["approver_id"] == _id(MAYA) for r in waiting)
     assert client.get("/api/approvals?scope=mine", headers=_h(IVAN)).json() == []  # nothing addressed to IT support
 
 

@@ -32,12 +32,28 @@ def recent_runs(limit: int = 50, db: Session = Depends(get_db)):
         ),
         {"limit": limit},
     ).mappings().all()
+    # For the Control Room's "Live activity": which agents handled each question, in the order they
+    # first acted (the Feedback Agent only acts on a later rating, so it isn't part of the answer),
+    # and when the last step happened (a "running" question with no step for a while has stopped).
+    chains: dict[str, dict] = {}
+    if rows:
+        for c in db.execute(
+            text("""SELECT run_id, array_agg(agent ORDER BY first_seq) AS agents, max(last_ts) AS last_event_at
+                      FROM (SELECT run_id, agent, min(seq) AS first_seq, max(ts) AS last_ts
+                              FROM agent_events WHERE run_id = ANY(CAST(:ids AS uuid[])) AND agent <> 'feedback'
+                             GROUP BY run_id, agent) per_agent
+                     GROUP BY run_id"""),
+            {"ids": [str(r["id"]) for r in rows]},
+        ).mappings():
+            chains[str(c["run_id"])] = {"agents": list(c["agents"]), "last_event_at": c["last_event_at"].isoformat()}
     return [
         {
             "id": str(r["id"]), "user_id": str(r["user_id"]), "user_name": r["user_name"],
             "query": r["query"], "route": r["route"], "status": r["status"],
             "total_latency_ms": r["total_latency_ms"], "cost_usd": r["cost_usd"],
             "created_at": r["created_at"].isoformat(),
+            "agents": chains.get(str(r["id"]), {}).get("agents", []),
+            "last_event_at": chains.get(str(r["id"]), {}).get("last_event_at"),
         }
         for r in rows
     ]

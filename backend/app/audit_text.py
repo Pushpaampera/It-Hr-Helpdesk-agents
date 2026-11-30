@@ -11,7 +11,7 @@ ticket note says unless the system wrote it (routers/tickets.py `_AUDIT_NOTE_TYP
 from datetime import date
 
 CATEGORIES = {
-    "sign_in": "Sign-in & security",
+    "sign_in": "Security",
     "passwords": "Passwords",
     "tickets": "Tickets",
     "leave": "Leave & pay",
@@ -21,10 +21,10 @@ CATEGORIES = {
     "other": "Other",
 }
 
-ROLE_LABEL = {"employee": "Employee", "it_support": "IT support", "hr": "HR", "admin": "Admin"}
+ROLE_LABEL = {"employee": "Employee", "manager": "Manager", "it_support": "IT support", "hr": "HR", "admin": "Admin"}
 
 FIELD_LABEL = {"name": "name", "email": "work email", "role": "role", "department": "department",
-               "title": "job title", "personal_email": "personal email (for password resets)"}
+               "title": "job title", "personal_email": "personal email (for password resets)", "manager_id": "manager"}
 
 # detail keys never shown on the page (private words, or internal ids already shown another way)
 HIDDEN_DETAIL = {"query", "note", "reset_id", "previous", "released_hr_cases", "changes", "changed",
@@ -68,10 +68,65 @@ _TICKET = {
     "ai_help": "Asked the Staff Assistant for help with ticket {n}",
 }
 
+# Routine sign-in activity: still recorded (security), but not shown in the Audit Log, its counts or the
+# admin Overview, where it drowned out what people actually did (operator, 2026-11-29). The API
+# returns it only when asked (`routine=true`).
+ROUTINE_ACTIONS = ("signed_in", "signed_out", "sign_in_failed")
+
+# A short name for each kind of event: the coloured badge on the Audit Log page.
+EVENT_LABEL = {
+    "signed_in": "Signed in", "signed_out": "Signed out", "sign_in_failed": "Sign-in failed",
+    "login_locked": "Sign-in blocked", "change_password": "Password changed",
+    "guard_blocked": "Private data protected",
+    "reset_password": "Password reset", "password_reset_code_sent": "Reset code sent",
+    "password_reset_done": "Password reset", "password_reset_it_help": "Asked IT to help sign in",
+    "password_reset_code_resent": "New reset code", "password_reset_declined": "Reset not wanted",
+    "password_reset_cancelled": "Reset cancelled", "password_reset_wrong_code": "Wrong reset code",
+    "password_reset_blocked": "Reset blocked", "password_reset_no_personal_email": "Reset handed to IT",
+    "password_reset_email_failed": "Reset email failed", "set_personal_email": "Personal email changed",
+    "unlock_account": "Account unlocked",
+    "apply_leave": "Leave requested", "leave_request_approved": "Leave approved", "leave_approved": "Leave approved",
+    "leave_request_rejected": "Leave declined", "leave_request_undo": "Leave decision undone",
+    "view_payslip": "Payslip viewed",
+    "request_access": "Access requested", "request_access_resubmitted": "Access asked again",
+    "approval_approved": "Access granted", "approval_rejected": "Access not granted",
+    "user_created": "Person added", "user_updated": "Person updated", "user_deactivated": "Person deactivated",
+    "user_reactivated": "Person reactivated",
+    "policy_added": "Policy added", "policy_updated": "Policy updated", "policy_removed": "Policy removed",
+    "staff_assistant_used": "Staff Assistant used",
+    "ticket_created": "Ticket raised", "ticket_assigned": "Ticket assigned", "ticket_status_change": "Status changed",
+    "ticket_resolved": "Ticket resolved", "ticket_reopened": "Ticket reopened", "ticket_priority_change": "Priority changed",
+    "ticket_deadline_extended": "Deadline extended", "ticket_follower_added": "Follower added",
+    "ticket_follower_removed": "Follower removed", "ticket_message": "Replied to employee",
+    "ticket_question": "Asked the employee", "ticket_employee_reply": "Employee replied",
+    "ticket_note": "Staff note", "ticket_internal_note": "Staff note", "ticket_consult_asked": "Asked for help",
+    "ticket_consult_answered": "Help given", "ticket_attachment_removed": "File removed",
+    "ticket_ai_help": "AI help on a ticket",
+}
+
+# What an entry was done to, in words.
+TARGET_LABEL = {"user": "Person", "ticket": "Ticket", "approval": "Access request", "leave_request": "Leave request",
+                "payslip": "Payslip", "policy": "Policy", "message": "Chat message", "staff_assistant": "Staff Assistant",
+                "hr_case": "HR case"}
+
+
+def event_label(action: str) -> str:
+    return EVENT_LABEL.get(action) or action.replace("_", " ").capitalize()
+
+
+def target_type_label(target_type: str | None) -> str:
+    return TARGET_LABEL.get(target_type or "", (target_type or "").replace("_", " ").capitalize() or "—")
+
+
 _DANGER = {"sign_in_failed", "login_locked", "guard_blocked", "password_reset_blocked", "user_deactivated",
            "approval_rejected", "leave_request_rejected", "policy_removed"}
 _SUCCESS = {"approval_approved", "leave_request_approved", "leave_approved", "ticket_resolved", "user_created",
             "user_reactivated", "reset_password", "policy_added"}
+# Hand-overs and edits (blue): who works on it, or what changed.
+_INFO = {"ticket_assigned", "ticket_status_change", "ticket_priority_change", "ticket_deadline_extended",
+         "ticket_consult_asked", "ticket_consult_answered", "ticket_reopened", "user_updated", "policy_updated",
+         "leave_request_undo", "request_access_resubmitted", "password_reset_done", "unlock_account",
+         "change_password", "set_personal_email"}
 
 
 def _plural(n, word: str) -> str:
@@ -237,7 +292,8 @@ def describe(action: str, actor_name: str | None, target_label: str | None, deta
     if text is None:  # an action this file doesn't know yet: still readable
         text = action.replace("_", " ").capitalize() + (f": {t}" if t else "")
 
-    tone = "danger" if action in _DANGER else "success" if action in _SUCCESS else "neutral"
+    tone = "danger" if action in _DANGER else "success" if action in _SUCCESS else \
+        "info" if action in _INFO else "neutral"
     return {"text": text, "note": note, "tone": tone}
 
 
@@ -384,7 +440,7 @@ _FACT_LABEL = {
     "with_temporary_password": "With a temporary password", "identity_confirmed": "Identity confirmed",
     "page": "Done on", "temporary_password_expires_at": "Temporary password valid until",
     "must_change_at_next_login": "Must choose a new password at sign-in",
-    "released_tickets": "Tickets back to the queue", "target": "About", "valid_minutes": "Code valid (minutes)",
+    "released_tickets": "Tickets back to the queue", "requests_moved": "Waiting requests moved", "reports_to": "Reports to", "target": "About", "valid_minutes": "Code valid (minutes)",
     "set": "Set",
 }
 

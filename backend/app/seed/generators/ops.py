@@ -42,8 +42,3 @@ HR_SAMPLE_QUERIES = [
     ("What happens if I miss the tax declaration deadline", None),
     ("Can I take half a day of casual leave", None),
 ]
-OTHER_QUERIES = [
-    "Can you help me with something",
-    "I have a question",
-    "Not sure who to ask about this",
-]

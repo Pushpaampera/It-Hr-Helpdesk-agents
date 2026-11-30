@@ -14,10 +14,12 @@ import NotificationBell from "../components/NotificationBell";
 import SkipLink from "../components/SkipLink";
 import Logo from "../components/ui/Logo";
 import { useAuthStore } from "../store/authStore";
+import { useUnreadStore } from "../store/unreadStore";
 import styles from "./DashboardLayout.module.css";
 import { NAV_ITEMS } from "./navItems";
+import { recordAppPage } from "./appHistory";
 
-const ROLE_LABELS: Record<string, string> = { employee: "Employee", it_support: "IT Support", hr: "HR", admin: "Admin" };
+const ROLE_LABELS: Record<string, string> = { employee: "Employee", manager: "Manager", it_support: "IT Support", hr: "HR", admin: "Admin" };
 
 export default function DashboardLayout() {
   const { user, signOut } = useAuthStore();
@@ -30,9 +32,16 @@ export default function DashboardLayout() {
   const items = user ? NAV_ITEMS.filter((item) => item.roles.includes(user.role)) : [];
   const currentItem = NAV_ITEMS.find((item) => location.pathname.startsWith(item.path));
 
-  // On every page change: update the tab title and move focus to the new content.
+  // The tab title: the page, with the unread notification count in front ("(2) Overview · ...").
+  const unreadCount = useUnreadStore((s) => s.count);
   useEffect(() => {
-    document.title = `${currentItem?.label ?? "Dashboard"} · Ampera HelpDesk`;
+    const pageName = currentItem?.label ?? (location.pathname.startsWith("/app/profile") ? "My profile" : "Dashboard");
+    document.title = `${unreadCount > 0 ? `(${unreadCount}) ` : ""}${pageName} · Ampera HelpDesk`;
+  }, [location.pathname, currentItem?.label, unreadCount]);
+
+  // On every page change: remember it for the back arrow and move focus to the new content.
+  useEffect(() => {
+    recordAppPage(location.pathname);
     if (firstRender.current) {
       firstRender.current = false;
       return;
@@ -98,11 +107,19 @@ export default function DashboardLayout() {
         </nav>
 
         <div className={styles.userCard}>
-          <div className={styles.avatar} aria-hidden="true">{user.name.charAt(0).toUpperCase()}</div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div className={styles.userName}>{user.name}</div>
-            <div className={styles.userRole}>{ROLE_LABELS[user.role] ?? user.role}</div>
-          </div>
+          {/* Your name opens My profile (details, password, email setting), for every role. */}
+          <NavLink
+            to="/app/profile"
+            className={({ isActive }) => `${styles.profileLink} ${isActive ? styles.profileLinkActive : ""}`}
+            onClick={() => setSidebarOpen(false)}
+            title="My profile"
+          >
+            <div className={styles.avatar} aria-hidden="true">{user.name.charAt(0).toUpperCase()}</div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className={styles.userName}><span className="sr-only">My profile: </span>{user.name}</div>
+              <div className={styles.userRole}>{ROLE_LABELS[user.role] ?? user.role}</div>
+            </div>
+          </NavLink>
           <button onClick={handleLogout} aria-label="Sign out" title="Sign out" className={styles.iconButton}>
             <LogOut size={18} aria-hidden="true" />
           </button>

@@ -1,5 +1,6 @@
-/** Control Room (admin). Per-agent 24h health (GET /api/agents/status), a live always-on feed
- * of every user's agent activity (GET /api/agents/live, SSE), and a recent-runs table with a
+/** Control Room (admin). Per-agent 24h health (GET /api/agents/status) and "Live activity": one
+ * row per question (GET /api/agents/runs, with the agents that handled it), kept up to date by the
+ * live stream of agent steps (GET /api/agents/live, SSE), and a recent-runs table with a
  * "Replay" control that opens a run's full event timeline (GET /api/runs/{id}/events) — the
  * operator-facing view of the same multi-agent system the Assistant page shows one conversation
  * of at a time. */
@@ -15,34 +16,21 @@ import InfoBanner from "../../components/ui/InfoBanner";
 import InfoTooltip from "../../components/ui/InfoTooltip";
 import Panel from "../../components/ui/Panel";
 import DashboardHeader from "../../components/dashboard/DashboardHeader";
-import { AGENTS, isAgentKey, type AgentKey } from "../../design/agents";
+import { AGENTS, isAgentKey } from "../../design/agents";
 
-/** A run's stored route ("IT" / "HR" / "OTHER") → the agent that answered it. "OTHER" questions
- * are answered by the Front Desk Agent, the router, directly. */
-const ROUTE_AGENT: Record<string, AgentKey> = { IT: "it_support", HR: "hr_policy", OTHER: "supervisor" };
-function routeAgent(route: string | null): AgentKey | null {
-  return route ? ROUTE_AGENT[route] ?? null : null;
-}
 import { fadeUp, staggerContainer } from "../../design/motion";
 import PageTransition from "../../design/pageTransition";
 import hover from "../../design/hoverEffects.module.css";
 
-const LIVE_FEED_LIMIT = 40;
-
-function statusTone(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
-  if (status === "resolved") return "success";
-  if (status === "escalated") return "warning";
-  if (status === "awaiting_approval") return "info";
-  if (status === "failed") return "danger";
-  return "neutral"; // "running"
-}
 
 export default function ControlRoom() {
   const [statuses, setStatuses] = useState<AgentStatus[] | null>(null);
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
-  const [liveFeed, setLiveFeed] = useState<LiveAgentEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  // The agent working on each question right now (from the live stream), to highlight it.
+  const [activeAgent, setActiveAgent] = useState<Record<string, string>>({});
+  const [, setTick] = useState(0);
 
   function load() {
     Promise.all([apiGet<AgentStatus[]>("/agents/status"), apiGet<RunSummary[]>("/agents/runs?limit=30")])
@@ -55,30 +43,49 @@ export default function ControlRoom() {
 
   useEffect(load, []);
 
-  const abortRef = useRef<AbortController | null>(null);
+  // Live: every agent step (GET /api/agents/live) marks who is working on which question and
+  // refreshes the list shortly after (a burst of steps = one refresh). A slow clock keeps
+  // "2m ago" and stopped questions up to date when nothing happens.
+  const refreshTimer = useRef<number | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    abortRef.current = controller;
+    const refreshSoon = () => {
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = window.setTimeout(() => {
+        apiGet<RunSummary[]>("/agents/runs?limit=30").then(setRuns).catch(() => undefined);
+      }, 700);
+    };
     streamGetSSE<LiveAgentEvent>(
       "/agents/live",
-      (event) => setLiveFeed((f) => [event, ...f].slice(0, LIVE_FEED_LIMIT)),
+      (event) => {
+        setActiveAgent((a) => ({ ...a, [event.run_id]: WORKING_STEPS.has(event.status) ? event.agent : "" }));
+        refreshSoon();
+      },
       controller.signal,
     ).catch((err) => {
       if (!(err instanceof DOMException && err.name === "AbortError")) {
-        setError(err instanceof Error ? err.message : "Live feed disconnected");
+        setError(err instanceof Error ? err.message : "Live updates disconnected");
       }
     });
-    return () => controller.abort();
+    const clock = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(clock);
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+    };
   }, []);
 
   if (error) return <Panel style={{ padding: "var(--space-5)", color: "var(--danger)" }}>{error}</Panel>;
+
+  const working = (runs ?? []).filter((r) => outcome(r).working).length;
+  const latest = runs?.[0];
 
   return (
     <PageTransition routeKey="control-room">
     <div>
       <DashboardHeader title="Control Room" subtitle="Live health and activity across every agent, for every user." />
       <InfoBanner id="control-room">
-        This is the operator's view into what every AI specialist is doing right now, across every employee — how busy each one is, a live feed of activity, and a way to replay any past conversation step by step.
+        This is the operator's view into what every AI specialist is doing right now, across every employee — how busy each one is, every question as it's handled, and a way to replay any conversation step by step.
       </InfoBanner>
 
       {!statuses ? (
@@ -88,7 +95,7 @@ export default function ControlRoom() {
           initial="hidden"
           animate="visible"
           variants={staggerContainer()}
-          style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "var(--space-3)", marginBottom: "var(--space-5)" }}
+          style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(135px, 1fr))", gap: "var(--space-3)", marginBottom: "var(--space-5)" }}
         >
           {statuses.map((s) => (
             <motion.div key={s.agent} variants={fadeUp}>
@@ -108,62 +115,37 @@ export default function ControlRoom() {
         </motion.div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: selectedRunId ? "1fr 1fr 380px" : "1fr 1fr", gap: "var(--space-5)" }}>
-        <Panel style={{ padding: "var(--space-5)" }}>
-          <h2 style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginBottom: "var(--space-4)", display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-            Live feed <span style={{ fontSize: "0.8125rem", color: "var(--success)" }}>●</span>
-            <InfoTooltip text="What every AI specialist is doing right now, across all employees, as it happens." />
-          </h2>
-          <div tabIndex={0} style={{ display: "grid", gap: "var(--space-2)", maxHeight: 480, overflowY: "auto"  }}>
-            {liveFeed.length === 0 ? (
-              <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>Waiting for activity...</p>
-            ) : (
-              liveFeed.map((e, i) => (
-                <div key={`${e.run_id}-${e.seq}-${i}`} style={{ display: "flex", gap: "var(--space-2)", alignItems: "flex-start", fontSize: "0.8125rem", borderBottom: "1px solid var(--border-subtle)", paddingBottom: 6 }}>
-                  {isAgentKey(e.agent) && <AgentAvatar agent={e.agent} size={28} style={{ marginTop: 2 }} />}
-                  <span>
-                    <span style={{ color: "var(--text-muted)" }}>{new Date(e.ts).toLocaleTimeString()}</span>{" "}
-                    {e.user_name && <strong>{e.user_name}</strong>}{" "}
-                    <span style={{ color: "var(--text-secondary)" }}>{e.caption}</span>
-                  </span>
-                </div>
-              ))
-            )}
+      <div className={`live__layout${selectedRunId ? " live__layout--replay" : ""}`}>
+        <Panel style={{ padding: 0, minWidth: 0, overflow: "hidden" }}>
+          <div style={{ padding: "var(--space-5) var(--space-5) var(--space-3)", display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "var(--space-3)", flexWrap: "wrap" }}>
+            <h2 style={{ fontSize: "1rem", margin: 0, display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
+              <span className="live__dot" aria-hidden="true" /> Live activity
+              <InfoTooltip text="Every question anyone asks, one row each, updated as the AI agents work on it. Replay shows each step." />
+            </h2>
+            <p role="status" aria-live="polite" style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+              {!runs ? "" : working > 0
+                ? `${working} question${working === 1 ? "" : "s"} being answered right now`
+                : latest ? `All quiet right now · last question ${timeAgo(latest.created_at)}` : "No questions yet"}
+            </p>
           </div>
-        </Panel>
-
-        <Panel style={{ padding: "var(--space-5)" }}>
-          <h2 style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginBottom: "var(--space-4)", display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-            Recent conversations
-            <InfoTooltip text="Click any conversation to replay it step by step and see exactly what each specialist did." />
-          </h2>
           {!runs ? (
-            <p style={{ fontSize: "0.8125rem" }}>Loading...</p>
+            <p style={{ fontSize: "0.8125rem", padding: "0 var(--space-5) var(--space-5)" }}>Loading...</p>
+          ) : runs.length === 0 ? (
+            <p style={{ fontSize: "0.8125rem", padding: "0 var(--space-5) var(--space-5)", color: "var(--text-muted)" }}>
+              No questions yet. They appear here the moment anyone asks the assistant something.
+            </p>
           ) : (
-            <div tabIndex={0} style={{ display: "grid", gap: "var(--space-2)", maxHeight: 480, overflowY: "auto"  }}>
+            <ul aria-label="Questions, newest first" className="live__list">
               {runs.map((r) => (
-                <div
+                <LiveRow
                   key={r.id}
-                  onClick={() => setSelectedRunId(r.id)}
-                  className={hover.glowOnHover}
-                  style={{
-                    cursor: "pointer", fontSize: "0.8125rem", padding: "var(--space-2)", borderRadius: "var(--radius-sm)",
-                    background: selectedRunId === r.id ? "var(--bg-elevated)" : "transparent",
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-2)" }}>
-                    {routeAgent(r.route) && <AgentAvatar agent={routeAgent(r.route)!} size={28} />}
-                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 220 }}>
-                      <strong>{r.user_name}</strong> — {r.query}
-                    </span>
-                    <Badge label={r.status} tone={statusTone(r.status)} />
-                  </div>
-                  <div style={{ color: "var(--text-muted)", fontSize: "0.8125rem" }}>
-                    {routeAgent(r.route) ? `Handled by the ${AGENTS[routeAgent(r.route)!].name}` : "Routing…"} · {new Date(r.created_at).toLocaleTimeString()}
-                  </div>
-                </div>
+                  run={r}
+                  activeAgent={activeAgent[r.id] || null}
+                  selected={selectedRunId === r.id}
+                  onReplay={() => setSelectedRunId(r.id)}
+                />
               ))}
-            </div>
+            </ul>
           )}
         </Panel>
 
@@ -171,6 +153,81 @@ export default function ControlRoom() {
       </div>
     </div>
     </PageTransition>
+  );
+}
+
+/** Steps that mean "this agent is busy with it right now". */
+const WORKING_STEPS = new Set(["started", "working", "retrieving", "tool_call"]);
+/** A "running" question with no step for this long was cut off (e.g. a new question was sent). */
+const STOPPED_AFTER_MS = 2 * 60_000;
+
+function timeAgo(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+function outcome(r: RunSummary): { label: string; tone: "success" | "warning" | "danger" | "info" | "neutral"; working: boolean } {
+  switch (r.status) {
+    case "running": {
+      const last = new Date(r.last_event_at ?? r.created_at).getTime();
+      return Date.now() - last > STOPPED_AFTER_MS
+        ? { label: "Stopped", tone: "neutral", working: false }
+        : { label: "Working…", tone: "info", working: true };
+    }
+    case "resolved":
+      return { label: r.agents.includes("action") ? "Done" : "Answered", tone: "success", working: false };
+    case "escalated":
+      return { label: "Ticket raised", tone: "warning", working: false };
+    case "awaiting_approval":
+      return { label: "Waiting for approval", tone: "info", working: false };
+    case "awaiting_user_confirmation":
+      return { label: "Waiting for their reply", tone: "info", working: false };
+    case "failed":
+      return { label: "Failed", tone: "danger", working: false };
+    default:
+      return { label: r.status.replace(/_/g, " "), tone: "neutral", working: false };
+  }
+}
+
+/** One question: who asked, what, which agents handled it (the one working now highlighted), and
+ * how it ended. */
+function LiveRow({ run: r, activeAgent, selected, onReplay }: { run: RunSummary; activeAgent: string | null; selected: boolean; onReplay: () => void }) {
+  const out = outcome(r);
+  const chain = r.agents.filter(isAgentKey);
+  const initials = r.user_name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  const busy = out.working ? activeAgent : null;
+  return (
+    <li className={`live__row${selected ? " live__row--selected" : ""}`}>
+      <span className="live__who" aria-hidden="true">{initials}</span>
+      <div style={{ minWidth: 0 }}>
+        <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+          <strong style={{ color: "var(--text-primary)" }}>{r.user_name}</strong> · {timeAgo(r.created_at)}
+        </p>
+        <p className="live__question">“{r.query}”</p>
+      </div>
+      <div className="live__chain">
+        {chain.map((a, i) => (
+          <span key={`${a}-${i}`} className={`live__agent${busy === a ? " live__agent--busy" : ""}`} title={AGENTS[a].name}>
+            {i > 0 && <span className="live__arrow" aria-hidden="true">›</span>}
+            <AgentAvatar agent={a} size={26} />
+          </span>
+        ))}
+        <span className="sr-only">
+          Handled by {chain.map((a) => AGENTS[a].name).join(", ") || "no agent yet"}
+          {busy && isAgentKey(busy) ? `; the ${AGENTS[busy].name} is working on it now` : ""}.
+        </span>
+      </div>
+      <div className="live__end">
+        <Badge label={out.label} tone={out.tone} />
+        <button type="button" className="live__replay" onClick={onReplay} aria-pressed={selected}>
+          Replay<span className="sr-only">: {r.user_name}, “{r.query}”</span>
+        </button>
+      </div>
+    </li>
   );
 }
 

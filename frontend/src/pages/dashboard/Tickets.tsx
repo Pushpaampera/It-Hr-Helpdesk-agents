@@ -43,6 +43,11 @@ const TICKET_COPY: Record<Role, { subtitle: string; banner: string }> = {
     subtitle: "Tickets raised on your behalf.",
     banner: "When the AI assistant can't fix something, it raises a ticket and a person from IT or HR takes over. If they ask you a question, answer it here. If a fix didn't work, reply and the ticket reopens.",
   },
+  // A manager sees only their own tickets, like an employee (never their team's).
+  manager: {
+    subtitle: "Tickets raised on your behalf.",
+    banner: "When the AI assistant can't fix something, it raises a ticket and a person from IT or HR takes over. If they ask you a question, answer it here. If a fix didn't work, reply and the ticket reopens.",
+  },
   it_support: {
     subtitle: "IT problems the AI couldn't solve.",
     banner: "Your own requests (leave, pay, HR) are under \"My own requests\". When the AI can't fix an IT problem, the ticket lands here and in your bell. Take it, ask the employee if you need details, ask an admin if you're stuck (e.g. a licence), and write what fixed it when you resolve it — the employee is told each step.",
@@ -59,14 +64,14 @@ const TICKET_COPY: Record<Role, { subtitle: string; banner: string }> = {
 const STATUSES = ["open", "in_progress", "waiting", "resolved", "closed"];
 const PRIORITIES = ["low", "medium", "high", "urgent"];
 const SCOPES: { key: string; label: string; roles: Role[] }[] = [
-  { key: "", label: "My tickets", roles: ["employee"] },
+  { key: "", label: "My tickets", roles: ["employee", "manager"] },
   { key: "", label: "Everything", roles: ["it_support", "hr", "admin"] },
   { key: "mine", label: "Assigned to me", roles: ["it_support", "hr"] },
   { key: "own", label: "My own requests", roles: ["it_support"] },
   { key: "overdue", label: "Overdue", roles: ["it_support", "hr", "admin"] },
   { key: "asked", label: "Asked for my help", roles: ["admin"] },
   // Tickets someone added me to (CC): read only, never HR tickets.
-  { key: "following", label: "Following", roles: ["employee", "it_support", "hr", "admin"] },
+  { key: "following", label: "Following", roles: ["employee", "manager", "it_support", "hr", "admin"] },
 ];
 
 // The same limits the server enforces (backend/app/ticket_files.py), checked here first so people

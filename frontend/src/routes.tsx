@@ -16,6 +16,7 @@ import HrInsights from "./pages/dashboard/HrInsights";
 import KnowledgeBase from "./pages/dashboard/KnowledgeBase";
 import MyRequests from "./pages/dashboard/MyRequests";
 import People from "./pages/dashboard/People";
+import Profile from "./pages/dashboard/Profile";
 import Overview from "./pages/dashboard/Overview";
 import ReinforcementLab from "./pages/dashboard/ReinforcementLab";
 import Reports from "./pages/dashboard/Reports";
@@ -54,6 +55,8 @@ export default function AppRoutes() {
           <Route path="evaluation" element={<Evaluation />} />
           <Route path="costs" element={<Costs />} />
           <Route path="audit-log" element={<AuditLog />} />
+          {/* Every role; not in the sidebar menu: opened from your name at the bottom of it. */}
+          <Route path="profile" element={<Profile />} />
         </Route>
       </Route>
     </Routes>

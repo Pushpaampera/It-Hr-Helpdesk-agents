@@ -6,7 +6,9 @@ cooperating AI agents (LangGraph), with real RAG over a Postgres+pgvector knowle
 FastAPI backend, and a plain, accessible React frontend in Ampera's colours (Montserrat, navy
 #0F1D66 + magenta #9C369A, matching the Ampera Campus Hire portal) whose live agent activity is driven only by real backend SSE events (no fake timers). It is being built for a live demo to a non-technical
 HR audience, so the UI must be instantly understandable and must never fail on stage.
-Roles: `employee`, `it_support`, `hr`, `admin` (there is no manager role since 2026-11-19).
+Roles: `employee`, `manager`, `it_support`, `hr`, `admin`. The manager role (since 2026-11-28,
+migration 0023) approves access requests from the people who report to them and sees who in
+their team is away; it is not the old ticket-working manager role removed on 2026-11-19.
 
 ## Hard constraints (never violate)
 - Local only: no Docker, no docker-compose, no GitHub Actions/CI files, no deployment config.

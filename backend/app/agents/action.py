@@ -1,5 +1,5 @@
 """The Task Action Agent. Groq gpt-oss-20b with tool calling. request_access pauses the graph
-(via a LangGraph NodeInterrupt) pending an admin's approval."""
+(via a LangGraph NodeInterrupt) pending approval by the employee's manager, or an admin."""
 import asyncio
 import re
 from datetime import date, timedelta
@@ -14,7 +14,7 @@ settings = get_settings()
 
 SYSTEM_PROMPT = """You are the Task Action Agent, a careful IT/HR operations assistant. Given an employee's
 request, call exactly one tool that fulfills it. Only call request_access if the employee is
-asking for access to a system; it always requires an admin's approval, so explain that in your
+asking for access to a system; it always requires approval (their manager's, or an admin's), so explain that in your
 reasoning. Never fabricate dates — if a date is relative ("next week"), resolve it to an actual
 date based on today."""
 
@@ -36,7 +36,7 @@ TOOLS = [
     }},
     {"type": "function", "function": {
         "name": "request_access",
-        "description": "Requests access to a system for the employee; always needs an admin's approval.",
+        "description": "Requests access to a system for the employee; always needs approval by their manager or an admin.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -152,7 +152,7 @@ def _announce_leave_request(user_id: str, result: dict) -> None:
 
 
 def _announce_access_request(user_id: str, approver_id: str, system: str, level: str) -> None:
-    """Tells the admin approving it (in-app + email) that a request is waiting for them."""
+    """Tells the approver (the manager or admin; in-app + email) that a request is waiting for them."""
     from app.notify import notify
     from app.mock_apis.directory import get_user
 
@@ -215,7 +215,9 @@ async def decide_and_execute(query: str, user_id: str, run_id: str) -> dict:
                     "message": result.get("message", "Could not submit the access request.")}
         _announce_access_request(user_id, result["approver_id"], args["system"], args.get("access_level", "read"))
         return {**base, "tool": name, "args": args, "result": result, "paused": True,
-                "message": f"Your request for {args['system']} access is waiting on an admin ({result['approver_name']}) to approve it. "
+                "message": f"Your request for {args['system']} access is waiting on "
+                           f"{'your manager' if result.get('approver_role') == 'manager' else 'an admin'} "
+                           f"({result['approver_name']}) to approve it. "
                            "You'll get a notification here and an email when they decide."}
 
     return {**base, "tool": name, "args": args, "result": None, "paused": False,

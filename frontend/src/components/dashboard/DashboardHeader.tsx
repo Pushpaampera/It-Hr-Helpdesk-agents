@@ -1,4 +1,5 @@
-/** Reusable page header: a back arrow (every page except Overview, the dashboard's home), a
+/** Reusable page header: a back arrow (every page except Overview, the dashboard's home: it goes
+ * back to the page you came from, or to Overview if there's none; see layouts/appHistory.ts), a
  * time-of-day greeting with the current user's first name, the page title as the page's <h1>,
  * and a one-line description. Used at the top of every dashboard page.
  *
@@ -8,6 +9,7 @@
 import { ArrowLeft, MessageCircle } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { canGoBackInApp } from "../../layouts/appHistory";
 import { useAuthStore } from "../../store/authStore";
 
 type DashboardHeaderProps = {
@@ -32,6 +34,7 @@ export default function DashboardHeader({ title, subtitle, hero = true }: Dashbo
   const firstName = user?.name?.split(" ")[0];
   const isHome = location.pathname === "/app/overview";
   const showBack = !isHome;
+  const backInApp = canGoBackInApp(location.pathname);
 
   if (isHome && hero) {
     const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
@@ -74,8 +77,9 @@ export default function DashboardHeader({ title, subtitle, hero = true }: Dashbo
     <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", marginBottom: "var(--space-5)" }}>
       {showBack && (
         <button
-          onClick={() => navigate("/app/overview")}
-          aria-label="Back to Overview"
+          onClick={() => (canGoBackInApp(location.pathname) ? navigate(-1) : navigate("/app/overview"))}
+          aria-label={backInApp ? "Back to the previous page" : "Back to Overview"}
+          title={backInApp ? "Back" : "Back to Overview"}
           style={{
             display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
             width: 44, height: 44, borderRadius: "var(--radius-full)",

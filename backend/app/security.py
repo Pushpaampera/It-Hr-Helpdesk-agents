@@ -43,9 +43,6 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
         return None
 
 
-PASSWORD_RULES = "at least 8 characters, with an upper-case letter, a lower-case letter and a number"
-
-
 def password_problem(password: str) -> str | None:
     """Why a new password isn't acceptable, or None if it's fine."""
     if len(password) < 8:

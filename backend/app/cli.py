@@ -5,7 +5,7 @@ from pathlib import Path
 
 import psycopg
 
-from app.config import REPO_ROOT, get_settings
+from app.config import get_settings
 from app.db import ensure_pgvector_extension
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"

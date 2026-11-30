@@ -95,9 +95,6 @@ def send_email(to_address: str, to_name: str, subject: str, body: str, link: str
         return "failed", str(exc)[:500]
 
 
-EMAIL_PREFERENCES = ("important", "all", "off")
-
-
 def notify(user_id: str, kind: str, title: str, body: str, link: str | None = None,
            important: bool = False, email: bool = True, email_body: str | None = None,
            signature: str | None = None) -> None:

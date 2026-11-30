@@ -1,5 +1,52 @@
 # 06 — Decision Log
 
+### 2026-11-29 — Audit Log shows what people did, not routine sign-ins
+**Decision** (operator: "don't add who signs in and logs out, that's common; make it clean and
+professional like the recruitment tool"): routine sign-ins, sign-outs and failed sign-ins stay
+recorded for security but are left out of the Audit Log page, its counts, filters, export and the
+admin Overview. Sign-in *blocks* (too many wrong passwords) and the AI blocking a request for
+private data still show, as "Security". The page follows the recruitment tool: summary cards,
+filters, an event table with a short coloured event name plus the plain sentence, and a details
+panel with Before → After.
+
+### 2026-11-28 — Desktop pop-ups: opt-in, title only, only when you're elsewhere
+**Decision** (operator chose option A): pop-ups use the browser's own notifications while HelpDesk
+is open in a tab. Each person turns them on for their computer (no surprise permission prompts).
+They show the title only, never details, so nothing private appears on a shared screen or over
+someone's shoulder. They don't appear while you're looking at HelpDesk (the bell is enough).
+Pop-ups with HelpDesk closed (web push) or Teams messages wait for hosting / IT; WhatsApp isn't
+recommended (paid Meta account, personal phone numbers, outside company systems).
+
+### 2026-11-28 — Request tracking lives in My requests, not a new page
+**Decision** (operator: "add it in the same page, simple and professional, in a small space"): the
+existing My requests page became the tracker for tickets, access and leave (one menu item, no
+duplicate page). Each request shows status steps and, on Details, a dated timeline. Private HR
+cases are left out (they stay on Talk to HR, confidential). Ticket timelines show only what the
+employee already sees on the ticket.
+
+### 2026-11-28 — My profile: one page per person, details read-only
+**Decision** (operator, choosing the three recommendations): every role gets **My profile**, like
+Request Hub's profile, opened by clicking your name in the sidebar (the menu is unchanged). It
+shows your details **read-only**, because admins keep them on the People page, plus Change password
+and the email-notification setting (the same one as in the bell). Also shown: who approves your
+access requests, managers' team size, and your previous sign-in so people can spot one that
+wasn't them.
+
+### 2026-11-28 — A manager role that approves their team's access requests
+**Decision** (operator, choosing all four recommendations):
+- **Access requests go to the requester's manager**, who decides alone. No manager (or one who is
+  no longer an active manager) → the least-busy admin, as before. Admins can still decide any.
+- **Leave stays with HR.** A manager only sees who in their team is away: approved leave, type
+  and dates. Never the reason, balances, payslips, HR records, private cases, tickets or reports.
+- **Enforced on the server**: `/api/manager/overview` is manager-only and reads only their direct
+  reports; approvals list only what is addressed to them; every HR / report / admin endpoint keeps
+  its own allow-list, so the new role is locked out by default. The Privacy Agent is unchanged, so
+  a manager can't ask the assistant about a team member's records either.
+- **Waiting requests follow the reporting line**: changing someone's manager, demoting a manager or
+  deactivating them moves their waiting requests to whoever approves now, and tells that person.
+- **Why not the old manager role**: that one worked tickets and became IT support (2026-11-19).
+  This one is narrower: approvals for their own people only.
+
 ### 2026-11-27 — Plain job names for the AI agents
 **Decision** (operator): the agents are named for what they do (Privacy Agent, Front Desk Agent,
 IT Support Agent, HR Support Agent, Task Action Agent, Ticket Agent, Feedback Agent), not

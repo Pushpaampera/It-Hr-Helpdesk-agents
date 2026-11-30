@@ -1,5 +1,5 @@
 /** "Your recent chats" for IT support, HR and admins on their Overview (the employee Overview has
- * its own "Recent activity"). Each row opens the chat in Ask the Assistant to read or continue
+ * its own "Recent activity"; managers use this one too). Each row opens the chat in Ask the Assistant to read or continue
  * it; a chat where they got help with a ticket reopens with that ticket attached. Only the 10 most
  * recent chats are kept (routers/conversations.py); the newest 6 are shown here. */
 import { MessageCircle, Wrench } from "lucide-react";
@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { apiGet } from "../../api/client";
 import type { ConversationSummary } from "../../api/types";
 import hover from "../../design/hoverEffects.module.css";
+import { useAuthStore } from "../../store/authStore";
 import Panel from "../ui/Panel";
 
 function timeAgo(iso: string): string {
@@ -27,6 +28,7 @@ function preview(text: string | null): string {
 }
 
 export default function RecentChats() {
+  const isManager = useAuthStore((s) => s.user?.role === "manager");
   const [chats, setChats] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +52,9 @@ export default function RecentChats() {
       ) : !chats ? (
         <p style={{ fontSize: "0.8125rem" }}>Loading...</p>
       ) : chats.length === 0 ? (
-        <p style={{ fontSize: "0.8125rem" }}>No chats yet. Ask the Assistant about your own needs, or about a ticket you're working on.</p>
+        <p style={{ fontSize: "0.8125rem" }}>
+          {isManager ? "No chats yet. Ask the Assistant about your own needs, like leave, passwords or company policies." : "No chats yet. Ask the Assistant about your own needs, or about a ticket you're working on."}
+        </p>
       ) : (
         <ul style={{ display: "grid", gap: "var(--space-1)", listStyle: "none", margin: 0, padding: 0 }}>
           {chats.slice(0, 6).map((c) => (

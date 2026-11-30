@@ -44,9 +44,9 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   `[data-reduce-motion="true"]` global override.
 - `src/design/global.css` — font imports (`@fontsource`, installed locally, no network font
   loading), base element resets, `.glass-panel` utility class.
-- `src/design/motion.ts` — shared Framer Motion variants (`fadeUp`, `fadeIn`, `scaleIn`,
-  `staggerContainer`, `slideInRight`) and `prefersReducedMotion()` (reads the same
-  `data-reduce-motion` flag `uiStore` sets).
+- `src/design/motion.ts` — shared Framer Motion variants (`fadeUp`, `staggerContainer`).
+  "Stop animations" turns every framer-motion animation off through `uiStore`
+  (`MotionGlobalConfig.skipAnimations`).
 - `src/store/uiStore.ts` (Phase 5) — global `reduceMotion` (persisted, syncs
   `<html data-reduce-motion>`) and `tabVisible` (from `visibilitychange`, read by `Scene`).
   Since 2026-11-27 it also sets framer-motion's `MotionGlobalConfig.skipAnimations` from
@@ -60,19 +60,12 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 - `src/api/sse.ts` (Phase 9) — manual SSE client for `POST /api/chat/stream` (native
   `EventSource` can't do POST + auth headers). Normalizes `\r\n` → `\n` before splitting frames
   — sse-starlette's actual line ending, found the hard way (see `docs/phases/PHASE_09.md`).
-- `src/three/Scene.tsx` (Phase 5; `bloom` option added Phase 6) — shared `<Canvas>` wrapper:
-  `dpr={[1, 2]}`, `frameloop` switches to `"demand"` when the tab is hidden, base lighting, and
-  an opt-in `bloom` prop (`@react-three/postprocessing`'s `EffectComposer`/`Bloom`) for scenes
-  worth the extra render pass — the landing hero is the first to use it.
-- `src/three/AgentOrb.tsx` (Phase 5) — one agent's glowing sphere in its identity color
-  (`AGENT_COLORS`, kept in sync by hand with `tokens.css`'s `--agent-*` values); idle rotation +
-  an `active` pulse, both skipped under reduced motion.
-- `src/three/DataPulse.tsx` (Phase 5) — a beam with a travelling particle fired by incrementing
-  a `trigger` prop; the primitive behind the `handoff` → beam mapping below.
-- `src/three/ParticleField.tsx` (Phase 5) — ambient background starfield, one `THREE.Points`
-  draw call, hard-capped at 500 particles.
-- `src/components/ReduceMotionToggle.tsx` (Phase 5) — the on-screen control for `uiStore`'s
-  `reduceMotion` flag.
+- ~~`src/three/Scene.tsx`, `AgentOrb.tsx`, `DataPulse.tsx`, `ParticleField.tsx`~~ (Phase 5) —
+  **removed** with the 3D agent scene. The only 3D left is `src/three/HeroOrbit.tsx` on the
+  landing page.
+- ~~`src/components/ReduceMotionToggle.tsx`~~ (Phase 5) — **replaced** by
+  `src/components/AccessibilityPanel.tsx` ("Stop animations" and the other accessibility
+  settings).
 - `src/components/ui/{Button,Badge,Panel}.tsx` (Phase 5) — hand-rolled UI atoms (no UI kit, no
   Tailwind), styled from the CSS variable tokens.
 - `src/components/ui/TextField.tsx` (Phase 7) — hand-rolled labeled input.
@@ -87,7 +80,7 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   first so the sign-out is audited; `logout` is the silent version for expired sessions. Every
   real dashboard route Phase 8+ adds should wrap in this the same way `/app` does.
 - `src/layouts/DashboardLayout.tsx` + `.module.css` (Phase 8) — the persistent `/app/*` shell:
-  sidebar (nav + user card), top bar (`ReduceMotionToggle`), `<Outlet>`. Collapses to an
+  sidebar (nav + user card), top bar (notification bell, `AccessibilityPanel`), `<Outlet>`. Collapses to an
   off-canvas drawer under 860px — the first real `@media` breakpoint in the project, hence the
   first `.module.css` file (CLAUDE.md sanctions "CSS variables + CSS modules"; every other page
   still uses inline styles).
@@ -103,10 +96,9 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
 - `src/pages/dashboard/Overview.tsx` (Phase 8) — the first real dashboard page and the first use
   of `recharts` (a day-one dependency, unused until now).
 - `src/pages/dashboard/Assistant.tsx` (Phase 9) — the real chat UI; see the event mapping below.
-- `src/components/chat/AgentActivityPanel.tsx` (Phase 9) — live 3D visualization: all 7
-  `AgentOrb`s in a row (tight `1.05` spacing — a wider spacing clipped the two outermost orbs
-  outside this panel's narrow frustum, caught via a live screenshot), the in-flight agent's orb
-  `active`, a `DataPulse` on each `handoff`, and a scrolling plain-English caption log.
+- `src/components/chat/AgentActivityPanel.tsx` (Phase 9; flat since the 3D scene was removed) —
+  "Assistant activity": each of the seven agents (`AgentAvatar` + name) with its state in words
+  (Working / Done / Waiting), and a step-by-step log, driven only by real SSE events.
 - `src/components/chat/FeedbackWidget.tsx` (Phase 9) — star rating, posts to `POST
   /api/feedback`.
 - `src/pages/dashboard/Tickets.tsx` (Phase 10) — role-scoped ticket list with status filter
@@ -127,8 +119,45 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   readers) with Previous / Next and "Page 2 of 14", shown under a long list (Tickets, Audit Log).
 - `src/pages/dashboard/Approvals.tsx` (Phase 10) — approval list by status, decide
   (approve/reject) via `POST /api/approvals/{id}/decide`.
-- `src/pages/dashboard/Team.tsx` (Phase 10) — a manager's direct reports as cards, each showing
-  real open-ticket/pending-leave/last-activity signal.
+- ~~`src/pages/dashboard/Team.tsx`~~ (Phase 10) — **removed 2026-11-20** with the old manager role.
+- **Desktop pop-ups (2026-11-28)**: `notifications/desktopAlerts.ts` + `DesktopAlertsToggle.tsx`;
+  the bell calls `showDesktopAlerts` for notifications new since its last check (ids it has seen
+  in `knownIds`). Per-browser setting `helpdesk.desktopAlerts`; shown ids `helpdesk.desktopAlerts.shown`.
+  Unread count for the tab title: `store/unreadStore.ts`.
+- **My requests = tracker (2026-11-28)**: `pages/dashboard/MyRequests.tsx` lists `GET /api/track`
+  (tickets, access, leave) with filters In progress / Finished / All, one compact row each (kind
+  icon, title, step bar `<ol>` with states in words, status badge, Details disclosure with the
+  timeline, "Open ticket" link, and the unchanged "Send again with more detail" for a rejected
+  access request). Styles `.track__*` in `global.css`; under 900 px the step bar goes under the title.
+- **Audit Log redesign (2026-11-29)**: `pages/dashboard/AuditLog.tsx`, laid out like the recruitment
+  tool's audit screen: four summary cards, filters (time range 24 hours / 7 days / 30 days / all /
+  custom dates, Who, Event type grouped by area, search, Clear filters), the event table (When,
+  Who, Event = coloured badge + sentence, Target, Details), "Load more", Refresh, Export CSV, a
+  "N new events · Show" pill from the 15-second live check, and a details side panel (modal dialog:
+  Who, When, Where, Affected, Why, What changed Before → After, more details). Styles `.audit__*` in
+  `global.css` (the scroll box is `position: relative` so screen-reader-only row text can't widen
+  the page). Routine sign-ins are not shown.
+- **Back arrow (2026-11-28)**: `DashboardHeader`'s arrow goes back to the previous app page
+  (`layouts/appHistory.ts`: `recordAppPage` is called by `DashboardLayout` on each page,
+  `canGoBackInApp`), else to Overview. The Assistant keeps the open chat in `?c=` and in
+  sessionStorage (`helpdesk.openChat.<userId>`) until "New chat".
+- **My profile (2026-11-28)**: `src/pages/dashboard/Profile.tsx`, route `/app/profile`, every
+  role; not in `navItems.ts` (so `RequireAuth` lets everyone in). Opened from the name card at the
+  bottom of the sidebar (`DashboardLayout.tsx`, a `NavLink` styled `.profileLink`). On one screen
+  (redesigned the same day): a header card (initials, name, job, role and what it can do), detail
+  tiles with icons (a read-only `<dl>`: email, department, job title, reports to, team for managers,
+  member since), then a Password card (form opens on "Change password"; `PasswordRules`,
+  `authStore.changePassword`; previous sign-in) and an Email notifications card (a three-way radio
+  switch from `EMAIL_CHOICES`, exported by `NotificationBell.tsx`). Styles `.profile__tiles`,
+  `.profile__cards`, `.profile__segments` in `global.css`.
+- **Manager role (2026-11-28)**: `navItems.ts` gives `manager` the employee pages plus Approvals.
+  Their Overview is `ManagerOverview` in `components/dashboard/RoleOverviews.tsx` (four tiles:
+  waiting for your approval, away today, away in the next 30 days, people in your team; then
+  "Waiting for your approval" with Review buttons, "Your recent decisions", "Who's away" grouped
+  Today / Next 7 days / Later, "Your team" cards with In today / Away until), followed by
+  `RecentChats`. Tiles go 2 × 2 without icons under 600 px (`.manager-tiles` in `global.css`).
+  `Approvals.tsx` hides the "Waiting for me / All requests" switch for managers and shows admins
+  who each request waits on. `PersonForm.tsx` has the Manager role and a "Reports to" select.
 - `src/pages/dashboard/HrInsights.tsx` (Phase 10) — company-wide headcount/leave-balance/
   upcoming-leave stats plus a live pending-leave-request decide list.
 - `src/pages/dashboard/KnowledgeBase.tsx` (Phase 10) — search/compare-strategies/article-reader
@@ -157,12 +186,8 @@ Overview (`RequireAuth.tsx`); the backend enforces the same rules.
   a hidden `ChartTable` for screen readers, plus a visible month-by-month table. Downloads use
   `apiDownload` in `src/api/client.ts` (fetch with the bearer token → blob → save under the
   server's filename), because a plain link can't send the Authorization header.
-- `src/three/RoboCompanion.tsx` (2026-11-04, post-Phase-12 rebrand) — a procedural low-poly
-  robot built from Three.js primitives (no model file), with a real idle animation loop (bob,
-  sway, head-turn, pulsing eye glow), respecting `reduceMotion`. Used in the Landing hero and
-  twice on the AI Assistant page (the activity panel and the empty-chat state). Materials use
-  low `metalness` with a faint emissive tint deliberately — high metalness with no environment
-  map renders a body nearly invisible in a dim scene, found live.
+- ~~`src/three/RoboCompanion.tsx`~~ (2026-11-04) — **removed**: the operator rejected the robot
+  scene (CLAUDE.md); don't bring it back.
 - `src/components/ui/ConfirmModal.tsx` (2026-11-04) — a full-screen confirmation overlay for
   consequential, hard-to-undo actions. Used by Approvals and HR Insights' leave decisions so a
   stray click on Approve/Reject can't fire the real decision without a second, explained
@@ -181,10 +206,10 @@ orange-"robotics" palette, neither of which is current).
 
 ## Frontend ↔ event mapping (live as of Phase 9 — see docs/01_ARCHITECTURE.md and
 docs/phases/PHASE_09.md)
-- `handoff` events → `DataPulse` beams between the two agents' `AgentOrb`s (`AgentActivityPanel`
-  increments that beam's `trigger` prop on each event). **Live.**
-- Every `AgentOrb` toggles `active` (and its pulse) while that agent has an in-flight
-  `agent_event` (`started`/`working`/`retrieving`/`tool_call`) for the current run. **Live.**
+- `handoff` events → the receiving agent shows as working in `AgentActivityPanel`, and the
+  hand-off is written in the step log. **Live.**
+- Each agent shows "Working" while it has an in-flight `agent_event`
+  (`started`/`working`/`retrieving`/`tool_call`) for the current run, then "Done". **Live.**
 - `token` events stream into the assistant message bubble live; the `final` event replaces it
   with the canonical answer + sources + ticket number. **Live.**
 - `approval_required` → a visible "waiting on a human" banner; the still-open SSE connection

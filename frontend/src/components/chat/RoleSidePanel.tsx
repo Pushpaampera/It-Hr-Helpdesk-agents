@@ -1,6 +1,6 @@
 /** The right-hand panel on the Ask the Assistant page for non-admin roles. Admins keep the full
  * live AgentActivityPanel; everyone else gets a panel built around their own work:
- *   - employee: their own recent tickets
+ *   - employee, manager: their own recent tickets
  *   - hr:       pending leave requests + upcoming approved leave
  * Every variant opens with a plain-language status line ("The IT Support Agent, IT Support, is working on it")
  * so the person still knows the assistant is busy, without the agent internals.
@@ -24,7 +24,7 @@ export default function RoleSidePanel({ role, activeAgent, refreshKey }: Props) 
     <Panel style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column", height: "100%" }}>
       <StatusHeader activeAgent={activeAgent} />
       <div style={{ flex: 1, overflowY: "auto", padding: "var(--space-4)", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "var(--space-5)", alignContent: "start" }}>
-        {(role === "employee" || role === "it_support") && <EmployeeContent refreshKey={refreshKey} itSupport={role === "it_support"} />}
+        {(role === "employee" || role === "manager" || role === "it_support") && <EmployeeContent refreshKey={refreshKey} itSupport={role === "it_support"} />}
                 {role === "hr" && <HrContent refreshKey={refreshKey} />}
       </div>
     </Panel>

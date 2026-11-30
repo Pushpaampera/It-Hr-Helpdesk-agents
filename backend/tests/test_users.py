@@ -114,8 +114,8 @@ def test_emails_must_be_unique_and_valid():
         "name": "ZZ Bad", "email": "not-an-email", "role": "employee", "department": "Testing"})
     assert res.status_code == 422
     res = client.post("/api/admin/users", headers=_h(ALEX), json={
-        "name": "ZZ Role", "email": f"zz.role@{DOMAIN}", "role": "manager", "department": "Testing"})
-    assert res.status_code == 422
+        "name": "ZZ Role", "email": f"zz.role@{DOMAIN}", "role": "owner", "department": "Testing"})
+    assert res.status_code == 422  # not a role (manager is one since migration 0023)
 
 
 def test_editing_a_person():

@@ -1,8 +1,10 @@
 """GET /api/approvals (list pending) and POST /api/approvals/{id}/decide — resumes a paused
-agent run after an admin decides.
+agent run after the approver decides.
 
-The approver identity comes from the JWT, not a body field: the approval's own approver, or any
-admin. IT support doesn't handle approvals (they only work IT tickets).
+An access request is addressed to the requester's manager (manager role, their "reports to"), or
+to an admin when they have none (directory.pick_access_approver). Who may decide comes from the
+JWT, not a body field: the approval's own approver, or any admin. A manager only ever sees the
+requests addressed to them. IT support doesn't handle approvals (they only work IT tickets).
 
 Resubmitting (2026-11-27): GET /api/approvals/mine lists the person's own access requests; a
 rejected one can be sent again (POST /api/approvals/{id}/resubmit) with more detail and optionally
@@ -83,9 +85,10 @@ def list_approvals(
     rows = db.execute(
         text(
             f"""SELECT a.id, a.run_id, a.requester_id, r.name AS requester_name, a.approver_id,
-                   a.type, a.payload, a.status, a.comment, a.decided_at, a.created_at, a.resubmitted_from,
+                   ap.name AS approver_name, ap.role AS approver_role, a.type, a.payload, a.status, a.comment, a.decided_at, a.created_at, a.resubmitted_from,
                    p.comment AS previous_reason, p.payload AS previous_payload
                FROM approvals a JOIN users r ON r.id = a.requester_id
+               LEFT JOIN users ap ON ap.id = a.approver_id
                LEFT JOIN approvals p ON p.id = a.resubmitted_from
                {clause} ORDER BY a.created_at DESC"""
         ),
@@ -128,8 +131,9 @@ def resubmit(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ):
     """Sends a rejected access request again, as a new approval linked to the rejected one: more
-    detail is required, the access level may change. It goes to the same admin if they're still
-    active (else the admin with the fewest pending). Returns my requests."""
+    detail is required, the access level may change. It goes to the person's manager if they have
+    one; else to the same admin if they're still active (else the admin with the fewest pending).
+    Returns my requests."""
     approval_id = str(approval_id)
     old = approvals_api.get(approval_id)
     if not old or str(old["requester_id"]) != str(current_user.id) or old["type"] != "access_request":
@@ -149,11 +153,14 @@ def resubmit(
     if level not in ACCESS_LEVELS:
         raise HTTPException(400, f"Access level must be one of: {', '.join(ACCESS_LEVELS)}")
 
-    approver = db.execute(text("SELECT id, name FROM users WHERE id = :id AND is_active AND role = 'admin'"),
-                          {"id": str(old["approver_id"])}).mappings().first() if old["approver_id"] else None
-    approver = dict(approver) if approver else pick_access_approver()
+    approver = pick_access_approver(str(current_user.id))
+    if approver and approver["role"] != "manager" and old["approver_id"]:
+        # No manager: the same admin as last time, if they're still an active admin.
+        same = db.execute(text("SELECT id, name, email, role FROM users WHERE id = :id AND is_active AND role = 'admin'"),
+                          {"id": str(old["approver_id"])}).mappings().first()
+        approver = dict(same) if same else approver
     if not approver:
-        raise HTTPException(409, "There's no admin to approve this request right now. Please try again later.")
+        raise HTTPException(409, "There's no one to approve this request right now. Please try again later.")
 
     new_id = str(uuid.uuid4())
     new_payload = {**payload, "access_level": level, "justification": detail}
@@ -202,7 +209,7 @@ async def decide_approval(
     if approval["status"] != "pending":
         raise HTTPException(409, f"Approval already {approval['status']}")
     if not _can_decide(approval, current_user):
-        raise HTTPException(403, "Only an admin can decide this")
+        raise HTTPException(403, "Only the person it's addressed to, or an admin, can decide this")
 
     result = approvals_api.decide(approval_id, req.decision, req.comment, str(current_user.id))
 
@@ -214,7 +221,8 @@ async def decide_approval(
     background.add_task(
         notify_after_undo_window,
         lambda: _still_decided(approval_id, req.decision, decided_at),
-        lambda: _tell_requester(approval, req.decision, (req.comment or "").strip() or None, current_user.name, decided_at),
+        lambda: _tell_requester(approval, req.decision, (req.comment or "").strip() or None, current_user.name, decided_at,
+                                current_user.role),
     )
     return result
 
@@ -224,7 +232,8 @@ def _still_decided(approval_id: str, decision: str, decided_at) -> bool:
     return bool(row) and row["status"] == decision and row["decided_at"] == decided_at
 
 
-def _tell_requester(approval: dict, decision: str, comment: str | None, approver_name: str, decided_at=None) -> None:
+def _tell_requester(approval: dict, decision: str, comment: str | None, approver_name: str, decided_at=None,
+                    approver_role: str = "admin") -> None:
     payload = approval.get("payload") or {}
     what = f"{payload.get('access_level', '')} access to {payload['system']}".strip() if payload.get("system") else "your request"
     if decision == "approved":
@@ -236,7 +245,7 @@ def _tell_requester(approval: dict, decision: str, comment: str | None, approver
         title = "Your request was not approved"
         body = f"{approver_name} rejected {what}.\nReason: {comment}\nYou can send it again with more detail from My requests."
 
-    # The email: a short note, signed by the admin who decided.
+    # The email: a short note, signed by the person who decided (their manager, or IT administration).
     system = payload.get("system", "the system")
     level = payload.get("access_level")
     asked_for = f"{level} access to {system}" if level else f"access to {system}"
@@ -248,7 +257,7 @@ def _tell_requester(approval: dict, decision: str, comment: str | None, approver
         email = (f"Your request for {asked_for} has been declined.\n\nReason: {comment}\n\n"
                  "If you still need it for your work, you can send it again with a little more detail from "
                  "My requests in the HelpDesk.")
-    signature = f"{approver_name}\nIT Administration, Ampera"
+    signature = f"{approver_name}\n{'Manager' if approver_role == 'manager' else 'IT Administration'}, Ampera"
     notify(str(approval["requester_id"]), f"approval_{decision}", title, body, link="/app/my-requests",
            important=True, email_body=email, signature=signature)
 
@@ -264,7 +273,7 @@ async def undo_approval(approval_id: str, current_user: User = Depends(get_curre
     if approval["status"] not in ("approved", "rejected"):
         raise HTTPException(409, "This approval hasn't been decided yet")
     if not _can_decide(approval, current_user):
-        raise HTTPException(403, "Only an admin can undo this")
+        raise HTTPException(403, "Only the person who decided it, or an admin, can undo this")
 
     decided_at = approval.get("decided_at")
     if decided_at is None:

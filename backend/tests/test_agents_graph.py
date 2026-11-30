@@ -171,12 +171,12 @@ async def test_d_access_request_pauses_then_resumes_on_approval():
     approval = approvals_api.get(approval_id)
     assert approval["status"] == "pending"
 
-    # Access requests are approved by an admin (there is no manager role).
+    # Access requests go to the requester's manager (Emma reports to Maya Manager in the demo).
     with get_engine().connect() as conn:
         approver_role = conn.execute(
             text("SELECT role FROM users WHERE id = :id"), {"id": approval["approver_id"]}
         ).scalar_one()
-    assert approver_role == "admin"
+    assert approver_role == "manager"
     approvals_api.decide(approval_id, "approved", "Approved for project work.", str(approval["approver_id"]))
     await resume_after_approval(run_id, True)
 

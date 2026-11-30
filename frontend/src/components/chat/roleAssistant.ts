@@ -4,7 +4,7 @@
  * the job the person is actually doing. Starter questions are matched to real knowledge-base
  * articles (backend/app/seed/generators/knowledge.py) so none of them dead-end. */
 import {
-  CalendarPlus, HeartPulse, KeyRound, Laptop, LifeBuoy, Lock, ShieldCheck,
+  CalendarPlus, HeartPulse, KeyRound, Laptop, LifeBuoy, Lock, ShieldCheck, Users,
   Wifi, Wrench, type LucideIcon,
 } from "lucide-react";
 
@@ -57,6 +57,32 @@ export const ROLE_ASSISTANT: Record<Role, RoleAssistantConfig> = {
       },
     ],
     showApprovalsCard: false,
+    showRoutingChain: false,
+  },
+  // A manager asks for themselves like any employee. Their team's access requests are decided on
+  // the Approvals page; the card here shows how many are waiting.
+  manager: {
+    label: "Manager view",
+    color: "var(--role-manager)",
+    icon: Users,
+    subtitle: "Get help with your own laptop, accounts, leave or company policies.",
+    banner:
+      "Ask in your own words, like any employee. Access requests from your team come to you on the Approvals page. HR still approves leave, and other people's private records stay private.",
+    intro: "What do you need help with today? Tap a common problem or type your own.",
+    layout: "groups",
+    groups: [
+      {
+        title: "Common requests",
+        icon: LifeBuoy,
+        items: [
+          { q: "My laptop won't connect to the VPN, error 619", icon: Laptop },
+          { q: "How do I reset my password?", icon: KeyRound },
+          { q: "How many annual leave days do I have left?", icon: HeartPulse },
+          { q: "I'd like to take 2 days of annual leave next week", icon: CalendarPlus },
+        ],
+      },
+    ],
+    showApprovalsCard: true,
     showRoutingChain: false,
   },
   // IT support has the same everyday needs as any employee: leave, pay, policies, HR.

@@ -21,12 +21,6 @@ import { fadeUp, staggerContainer } from "../../design/motion";
 import PageTransition from "../../design/pageTransition";
 import hover from "../../design/hoverEffects.module.css";
 
-function statusTone(status: string): "success" | "warning" | "danger" {
-  if (status === "approved") return "success";
-  if (status === "rejected") return "danger";
-  return "warning";
-}
-
 export default function HrInsights() {
   const [overview, setOverview] = useState<HrOverview | null>(null);
   const [pending, setPending] = useState<LeaveRequest[] | null>(null);

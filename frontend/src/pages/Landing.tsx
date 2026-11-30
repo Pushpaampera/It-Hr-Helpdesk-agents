@@ -50,13 +50,13 @@ const TEAM: { slug: AgentKey; job: string }[] = [
 const STEPS = [
   { icon: MessageCircle, title: "Ask in your own words", body: "Type a question — a VPN error, your leave balance, a policy. No forms and no ticket category to pick." },
   { icon: Workflow, title: "It goes to the right AI agent", body: "The Front Desk Agent decides whether it is an IT or an HR question and passes it to the specialist agent for that." },
-  { icon: CheckCircle2, title: "Get an answer or an action", body: "Answers come from Ampera's own policies and guides, with the source shown. It can also apply for leave or request access, with an admin or HR approving where needed." },
+  { icon: CheckCircle2, title: "Get an answer or an action", body: "Answers come from Ampera's own policies and guides, with the source shown. It can also apply for leave or request access, with your manager, an admin or HR approving where needed." },
   { icon: TrendingUp, title: "Gets better over time", body: "Your thumbs up or down on each answer helps it choose better answers next time." },
 ];
 
 const CAPABILITIES = [
   { icon: BookOpen, title: "Answers you can trust", body: "Every IT and HR answer comes from your own knowledge base and shows where it came from." },
-  { icon: KeyRound, title: "It can do things, not just chat", body: "Apply for leave or request access, done directly, with an admin approving system access. Forgot a password? It raises the IT ticket for you." },
+  { icon: KeyRound, title: "It can do things, not just chat", body: "Apply for leave or request access, done directly, with your manager (or an admin) approving system access. Forgot a password? It raises the IT ticket for you." },
   { icon: ShieldCheck, title: "Private by design", body: "Every message is checked for sensitive data before any specialist sees it." },
   { icon: Ticket, title: "A person steps in when needed", body: "If the assistant cannot solve something, a ticket is opened with the full details attached." },
   { icon: Workflow, title: "See what is happening", body: "A side panel lists each step as it happens, so nothing is hidden." },

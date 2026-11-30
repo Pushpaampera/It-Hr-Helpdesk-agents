@@ -33,6 +33,7 @@ CAST = {
     "emma": {"email": "emma.employee@acme.test", "name": "Emma Employee", "role": "employee", "department": "Engineering", "title": "Software Engineer"},
     "priya": {"email": "priya.sharma@acme.test", "name": "Priya Sharma", "role": "employee", "department": "Finance", "title": "Financial Analyst"},
     "aiden": {"email": "aiden.ramirez@acme.test", "name": "Aiden Ramirez", "role": "employee", "department": "Support", "title": "Support Engineer"},
+    "maya": {"email": "maya.manager@acme.test", "name": "Maya Manager", "role": "manager", "department": "Operations", "title": "Team Manager"},
     "ivan": {"email": "ivan.it@acme.test", "name": "Ivan IT", "role": "it_support", "department": "IT", "title": "IT Support Lead"},
     "hannah": {"email": "hannah.hr@acme.test", "name": "Hannah HR", "role": "hr", "department": "Operations", "title": "HR Business Partner"},
     "alex": {"email": "alex.admin@acme.test", "name": "Alex Admin", "role": "admin", "department": "Operations", "title": "IT Platform Administrator"},
@@ -48,8 +49,11 @@ ACTIVITY_TABLES = [
 ]
 
 # (annual, sick, casual) days already used this year
-LEAVE_USED = {"emma": (6, 2, 1), "priya": (9, 3, 2), "aiden": (4, 1, 0), "ivan": (3, 0, 1), "hannah": (7, 1, 2), "alex": (5, 0, 0)}
-MONTHLY_GROSS = {"employee": 5200, "it_support": 6200, "hr": 6500, "admin": 7200}
+LEAVE_USED = {"emma": (6, 2, 1), "priya": (9, 3, 2), "aiden": (4, 1, 0), "maya": (5, 1, 1), "ivan": (3, 0, 1),
+              "hannah": (7, 1, 2), "alex": (5, 0, 0)}
+MONTHLY_GROSS = {"employee": 5200, "manager": 6800, "it_support": 6200, "hr": 6500, "admin": 7200}
+# Who reports to whom: Maya manages the three employees, so their access requests go to her.
+REPORTS_TO = {"emma": "maya", "priya": "maya", "aiden": "maya"}
 
 # ---------------------------------------------------------------------------------------------
 # The history. Each entry is one conversation with the assistant, oldest first.
@@ -179,7 +183,7 @@ TOOL_CAPTION = {
 
 
 def _ensure_cast(conn) -> dict[str, dict]:
-    """Makes sure the 6 demo people exist (matched by email, else by name) and returns them."""
+    """Makes sure the 7 demo people exist (matched by email, else by name) and returns them."""
     pw = hash_password(DEMO_PASSWORD)
     people = {}
     for key, p in CAST.items():
@@ -232,6 +236,9 @@ def reset_demo() -> dict:
         people = _ensure_cast(conn)
         keep = [p["id"] for p in people.values()]
         conn.execute(text("UPDATE users SET manager_id = NULL"))
+        for person, manager in REPORTS_TO.items():
+            conn.execute(text("UPDATE users SET manager_id = :m WHERE id = :u"),
+                         {"m": people[manager]["id"], "u": people[person]["id"]})
         removed = conn.execute(text("DELETE FROM users WHERE NOT (id = ANY(CAST(:ids AS uuid[])))"), {"ids": keep}).rowcount
 
         # Keep only the 2 newest evaluation runs.
@@ -428,11 +435,14 @@ def reset_demo() -> dict:
             elif kind == "action" and item["tool"] == "request_access":
                 ac = item["access"]
                 aid = str(uuid.uuid4())
+                # The approver: the requester's manager (Maya for the three employees), else Alex.
+                approver_key = REPORTS_TO.get(item["who"], "alex")
+                approver = people[approver_key]
                 decided_at = at + timedelta(hours=ac.get("decided_after_h", 0)) if ac["status"] != "pending" else None
                 conn.execute(
                     text("""INSERT INTO approvals (id, run_id, requester_id, approver_id, type, payload, status, comment, decided_at, created_at)
                             VALUES (:id, NULL, :req, :appr, 'access_request', :p, :s, :c, :da, :at)"""),
-                    {"id": aid, "req": who["id"], "appr": alex["id"], "s": ac["status"], "c": ac.get("comment"), "da": decided_at, "at": at,
+                    {"id": aid, "req": who["id"], "appr": approver["id"], "s": ac["status"], "c": ac.get("comment"), "da": decided_at, "at": at,
                      "p": json.dumps({"system": ac["system"], "access_level": ac["level"], "justification": ac["why"]})},
                 )
                 conn.execute(
@@ -443,16 +453,16 @@ def reset_demo() -> dict:
                 audit(item["who"], "request_access", "approval", aid,
                       {"system": ac["system"], "access_level": ac["level"], "justification": ac["why"]}, at)
                 if decided_at:
-                    audit("alex", f"approval_{ac['status']}", "approval", aid, {"comment": ac.get("comment")}, decided_at)
+                    audit(approver_key, f"approval_{ac['status']}", "approval", aid, {"comment": ac.get("comment")}, decided_at)
                     if ac["status"] == "approved":
                         notify(item["who"], "approval_approved", "Your request has been approved",
-                               f"Alex Admin approved {ac['level']} access to {ac['system']}.\nNote: {ac['comment']}", "/app/my-requests", decided_at)
+                               f"{approver['name']} approved {ac['level']} access to {ac['system']}.\nNote: {ac['comment']}", "/app/my-requests", decided_at)
                     else:
                         notify(item["who"], "approval_rejected", "Your request was not approved",
-                               f"Alex Admin rejected {ac['level']} access to {ac['system']}.\nReason: {ac['comment']}\n"
+                               f"{approver['name']} rejected {ac['level']} access to {ac['system']}.\nReason: {ac['comment']}\n"
                                "You can send it again with more detail from My requests.", "/app/my-requests", decided_at)
                 else:
-                    notify("alex", "approval_pending", f"{who['name']} needs your approval",
+                    notify(approver_key, "approval_pending", f"{who['name']} needs your approval",
                            f"{who['name']} has asked for {ac['level']} access to {ac['system']}. Please approve or reject it in Approvals.",
                            "/app/approvals", at, read=False)
                 counts["access"] += 1

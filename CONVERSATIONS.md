@@ -11,6 +11,167 @@ Each entry: date · what was asked · what was done · decisions · open questio
 
 ---
 
+## 2026-11-29: Demo data reset
+- **Asked**: reset the demo data. Done with `make reset-demo`, after a backup
+  (`backups/db-20261129-133106.dump`).
+- **Result**:
+  - 7 people (Maya Manager leads Emma, Priya and Aiden), 26 chats, 11 tickets, 4 leave and
+    4 access requests (all addressed to Maya)
+  - the Audit Log has 13 demo entries
+  - all "ZZ" test people and the leftover test audit entries are gone (this closes the earlier
+    open item about them), and no chat is stuck "running"
+
+## 2026-11-29: Audit Log redesigned
+- **Asked**: the operator didn't like the Audit Log's presentation and shared the recruitment
+  tool's audit screen as the model (summary cards, filters, event table, details panel with
+  Before/After). Leave out who signs in / out.
+- **Done**:
+  - the page rebuilt in that layout, in HelpDesk style
+  - routine sign-ins, sign-outs and failed sign-ins are recorded but not shown anywhere on the
+    page, the counts or the admin Overview
+  - Export CSV and filters by who, event type and custom dates added
+  - 3 new tests; existing tests updated, none removed; Chrome checks clean
+- **Note**: old test entries ("ZZ …") are still in the log until `make reset-demo`.
+
+## 2026-11-29: Control Room live feed was empty
+- **Asked** (screenshot): why the Live feed shows nothing.
+- **Cause**: it only showed steps happening after the page opened; nobody was chatting then.
+- **First fix**: open with the latest 20 steps. The operator found the step-by-step list clumsy
+  (7 lines per question, repeating Recent conversations) and asked for another approach.
+- **Chosen and done**: one row per question in a single "Live activity" panel, showing who asked,
+  the question, the agents as icons (the working one ringed), the outcome and Replay. It updates
+  live. A chat cut off mid-answer now shows "Stopped" instead of "running" forever. The 7 agent
+  tiles fit in one row. Checked in Chrome.
+
+## 2026-11-28: Makefile
+- **Asked**: a Makefile? Agreed, kept local only. Build it clear and careful, and explain at the end how to use it.
+- **Done**:
+  - `Makefile` with `help`, `setup`, `dev`, `backend`, `frontend`, `db-backup`, `migrate`,
+    `reset-demo`, `check`, `test`, `eval` and `backup`
+  - `migrate` backs up first; `reset-demo` / `test` ask first
+  - `dev` refuses busy ports and Ctrl+C stops both servers cleanly
+- **Checked**: every command, including a real Ctrl+C and a crash. README and HANDOFF have a short note.
+
+## 2026-11-28: Notifications as pop-ups
+- **Asked**: do notifications pop up like WhatsApp / Messenger, or only inside the tool? Only inside
+  (the bell) and by email. Options: A desktop pop-ups (now), B push with the tab closed (needs
+  hosting), C Teams (needs IT); WhatsApp not recommended.
+- **Decided**: build A, carefully, without breaking anything.
+- **Done**:
+  - a "Pop-ups on this computer" switch (in the bell and on My profile); pop-ups show the title
+    only and appear when you're in another tab or app
+  - no duplicates across tabs; one summary pop-up for many at once
+  - the tab title shows the unread count
+  - frontend only; checked in Chrome with a throwaway user
+- **Later**: B or C once it's hosted.
+
+## 2026-11-28: Track my requests (also: "Decided" step renamed to Granted / Not granted, Approved / Declined)
+- **Asked**: add a "track my requests" page.
+- **Decided** (operator): no new page. Put it in the same page, simple and professional, in a
+  small space, so My requests became the tracker. It covers tickets, access and leave (private HR
+  cases stay on Talk to HR), with status steps and a timeline.
+- **Done**: My requests shows every request with a step bar, a status, and Details (a dated
+  timeline, a link to the ticket, and "send again" for a rejected access request). Filters: In
+  progress / Finished / All. 4 new tests; Chrome checks clean.
+
+## 2026-11-28: My profile made cleaner
+- **Asked**: the profile page clean, professional and simple, on a single screen with icons.
+- **Done**: a header card, icon tiles for the details, and two compact cards: Password (the form
+  opens only when needed) and Email notifications (a three-way switch). It fits on one laptop
+  screen. Checked for all 5 roles on desktop and phone, light and dark; axe clean.
+
+## 2026-11-28: Back arrow sent everyone to the Overview
+- **Problem (operator, daily)**: chatting, going to another page and coming back landed on the
+  Overview; Back should go where you were.
+- **Cause**: the back arrow was fixed to the Overview, and the Assistant forgot the open chat.
+- **Fixed**: Back returns to the previous page (Overview only when there's none); the open chat
+  comes back (back arrow or sidebar) until "New chat". Checked in Chrome with a throwaway user.
+- **Servers**: the operator asked to stop the localhost servers Claude started; done. Claude ran its
+  backend again only for this check and stopped it. The operator's own (VS Code) frontend 5174 and
+  backend 8000 were left running.
+
+## 2026-11-28: My profile (like Request Hub's)
+- **Asked**: does the HelpDesk track requests like Request Hub? Mostly yes (ticket timeline and
+  deadlines, My requests, bell, Audit Log). Missing: Request Hub's longer stage chain, approver
+  options, and one page for every kind of request. A "Track my requests" page was offered as the
+  next step.
+- **Asked**: a profile with each person's details for every role, like Request Hub.
+- **Decided** (operator chose all three recommendations): details **view only** (admins change them
+  on People); the page also has **Change password** and **email notifications**; it opens by
+  **clicking your name** in the sidebar (no new menu item).
+- **Done**: My profile for all 5 roles, showing:
+  - name, email, role (in plain words), department, job title, who you report to and who approves
+    your access requests, member since, previous sign-in
+  - managers also see how many people report to them
+- **Checked**: 6 new tests; Chrome checks for every role, axe clean.
+- **Open**: commit; the full test suite.
+
+## 2026-11-28: Manager role built
+- **Asked**: "build it carefully, and dashboard / overview for manager make it clear and
+  professional".
+- **Done**, as planned below:
+  - access requests go to the person's manager (else an admin)
+  - Maya Manager leads Emma, Priya and Aiden
+  - the manager Overview shows four tiles, waiting requests with Review, recent decisions, who's
+    away (Today / Next 7 days / Later, no reasons), the team (In today / Away until) and recent chats
+  - Approvals shows the manager's own team only
+  - the People page has "Reports to"
+  - waiting requests move when the reporting line changes
+- **Checked**:
+  - 19 new tests; 4 older tests updated to the new rule (none removed); 124 pass
+  - Chrome: manager, admin and employee pages on desktop and phone, light and dark, axe clean
+  - migration 0023 applied after a backup
+- **Open**:
+  - 44 audit entries left by two half-cleaned test runs; deleting audit rows was refused by the
+    safety check, so the operator decides
+  - the operator runs the full test suite (it resets the demo data) and commits
+
+## 2026-11-28: Manager role (planned)
+- **Asked**: does Request Hub have a manager role? No: its roles are employee, approver (any
+  approver can be picked on any request), department admin and super admin. The operator then
+  asked to add a **manager** role to Helpdesk instead.
+- **Background**: Helpdesk had a manager role until 2026-11-19 (migration 0007). It was repurposed
+  into IT support because managers were doing ticket work, not rejected. Today `users.manager_id`
+  exists but is empty for everyone, and access requests go to the least busy admin
+  (`directory.pick_access_approver`).
+- **Agreed plan** (operator chose all four recommendations):
+  - **Access requests**: go to the requester's **manager**, who decides alone; no manager → an admin
+    as today; admins can still step in.
+  - **Leave**: HR only, as today. The manager just sees who in the team is away.
+  - **Team view**: who's on leave (names, dates, type). No reasons, balances, payslips, HR
+    records, tickets or reports.
+  - **Manager screens**: Overview ("Waiting for my approval", "My team on leave", "Your recent
+    chats"), Approvals (own team only), plus Ask the Assistant / Tickets / My requests / Talk to HR
+    for themselves.
+  - **People page**: admins set role Manager and "Reports to".
+  - **Demo**: new account Maya Manager (`maya.manager@acme.test`) leading Emma, Priya and Aiden.
+  - **Also**: one migration (backup first), server-side rules, the Privacy Agent unchanged for
+    managers, audit / notifications / assistant welcome text, tests with throwaway users, browser
+    checks for 5 roles, and all docs including CLAUDE.md ("no manager role" line).
+- **Open**: none (built the same day, see above).
+
+## 2026-11-28: CEO presentation
+- **Asked**: a professional, easy-to-understand presentation of every feature for the CEO: brief,
+  covering what, how and why.
+- **Done**: a 14-slide deck in Ampera's colours, kept as a private Claude artifact (not in the
+  repo), with speaker notes on every slide. It covers the problem, how it works, the 7 AI agents,
+  employees (assistant, tasks, tickets), IT / HR (work help, their tools), leadership (reports,
+  Control Room, costs, quality checks), trust and audit, accessibility, and where it stands with
+  next steps (hosting, Microsoft 365 email, full test then a pilot). Only facts from the project,
+  no invented statistics.
+
+## 2026-11-28: Clean-up
+- **Asked**: delete unnecessary code, files and waste, very carefully, without changing anything.
+- **Done**: unused imports, functions, constants and types removed (backend + frontend), 7 unused npm
+  packages (old fonts, 3D leftovers, gsap) and a broken `lint` script; the frontend doc stopped describing deleted files. Kept: backups, history
+  docs, all backend packages (needed indirectly), the operator's `.claude` setting. Verified: 304
+  tests passed, production build OK, data identical to before.
+- **Operator**: "don't delete any test cases and files". The two deleted files were restored at
+  first, then the operator clarified that empty files may go, so only the empty, unused
+  `backend/app/schemas/__init__.py` was deleted again. The debug image stays. No test was ever touched.
+- **Why 21 files**: removing code counts as a change to each file. It's 15 code files (only
+  deletions), `package.json` / lock file, and 4 doc notes the project rules ask for.
+
 ## 2026-11-28: Does it work on every screen?
 - **Asked**: does the project open properly on every device (mobile, laptop, desktop, tablet)?
 - **Found**: no sideways scrolling at any of 7 sizes, and the menu always reachable. But on phones,
@@ -240,6 +401,8 @@ form-driven.
 | Notifications page, Ctrl+K, Support department | Not needed (Claude's view, 2026-11-27) | — |
 | Email via Microsoft 365 | Needed before company use (needs a mailbox from IT) | `notify.py` / `.env` |
 | Team queues / group assignment | Not needed (operator, 2026-11-27: teams are small) | — |
+| Profile page (details, change password, email setting) | Done 2026-11-28 (not committed) | My profile, `/app/profile`, `routers/profile.py` |
+| Request tracking (status steps + timeline) | Done 2026-11-28 (not committed) | My requests page, `routers/track.py` |
 | Service catalog, cost estimates, deployment pipeline, connect to Request Hub | Not planned (see 2026-11-25 evening) | — |
 
 ---

@@ -68,9 +68,3 @@ def did_you_mean_reply(guess: Guess) -> str:
     return ("I'm not completely sure what you mean, but I think it may be one of these. "
             "Choose one, or tell me a little more in your own words.")
 
-
-OUT_OF_SCOPE = (
-    "I couldn't match that to anything in Ampera's IT or HR help, so I can't answer it here. "
-    "I can help with things like Wi-Fi, VPN, passwords, email, laptops, leave, pay and company policies. "
-    "If your question is about one of those, try saying it another way, even with simple words."
-)

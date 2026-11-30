@@ -9,11 +9,17 @@ policies); migration 0021 fills in who / area / target name on every insert.
 """
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import csv
+import io
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.audit_text import CATEGORIES, ROLE_LABEL, changes, changes_missing, describe, more_facts, where, why
+from app.audit_text import (
+    CATEGORIES, ROLE_LABEL, ROUTINE_ACTIONS, changes, changes_missing, describe, event_label, more_facts,
+    target_type_label, where, why,
+)
 from app.db import get_db
 from app.deps import require_roles
 from app.seed.seed import reset_and_reseed
@@ -31,6 +37,7 @@ AUDIT_PAGE_SIZE = 25
 
 # Time periods for the Audit Log page. "all" is the default so the API still returns the whole log.
 AUDIT_PERIODS = {
+    "24h": "a.ts >= now() - interval '24 hours'",
     "today": "a.ts >= date_trunc('day', now())",
     "7d": "a.ts >= now() - interval '7 days'",
     "30d": "a.ts >= now() - interval '30 days'",
@@ -40,9 +47,19 @@ AUDIT_PERIODS = {
 
 
 def _audit_filter(action: str | None = None, actor_id: str | None = None, category: str | None = None,
-                  q: str | None = None, period: str | None = None, since: datetime | None = None) -> tuple[str, dict]:
+                  q: str | None = None, period: str | None = None, since: datetime | None = None,
+                  routine: bool = False, start: datetime | None = None, end: datetime | None = None) -> tuple[str, dict]:
     where = []
     params: dict = {}
+    if not routine:  # routine sign-ins / sign-outs / failed sign-ins: recorded, not shown
+        where.append("a.action <> ALL(:routine_actions)")
+        params["routine_actions"] = list(ROUTINE_ACTIONS)
+    if start:
+        where.append("a.ts >= :start")
+        params["start"] = start
+    if end:
+        where.append("a.ts < :end")
+        params["end"] = end
     if action:
         where.append("a.action = :action")
         params["action"] = action
@@ -57,7 +74,7 @@ def _audit_filter(action: str | None = None, actor_id: str | None = None, catego
     if q and q.strip():
         # Who did it, or who / what it was done to. LIKE wildcards in the text are taken literally.
         term = q.strip()[:100].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        where.append("(a.actor_name ILIKE :q OR a.target_label ILIKE :q)")
+        where.append("(a.actor_name ILIKE :q OR a.target_label ILIKE :q OR a.target_id ILIKE :q)")
         params["q"] = f"%{term}%"
     if period:
         if period not in AUDIT_PERIODS:
@@ -89,8 +106,10 @@ def _audit_entry(r) -> dict:
         "actor_id": actor_id, "actor_name": _actor_name(r),
         "actor_role": ROLE_LABEL.get(r["actor_role"]) if r["actor_role"] else None,
         "actor_email": r["actor_email"],
-        "action": r["action"], "category": category, "category_label": CATEGORIES.get(category, "Other"),
-        "target_type": r["target_type"], "target_id": r["target_id"], "target_label": r["target_label"],
+        "action": r["action"], "event": event_label(r["action"]),
+        "category": category, "category_label": CATEGORIES.get(category, "Other"),
+        "target_type": r["target_type"], "target_type_label": target_type_label(r["target_type"]),
+        "target_id": r["target_id"], "target_label": r["target_label"],
         "text": said["text"], "note": said["note"], "tone": said["tone"],
         "where": where(r["action"], r["actor_name"], actor_id, r["target_label"], r["detail"]),
         "why": why(r["action"], r["detail"]),
@@ -108,10 +127,10 @@ _AUDIT_SELECT = """SELECT a.id, a.actor_id, a.actor_name, a.actor_role, a.action
 @router.get("/audit-log")
 def list_audit_log(
     action: str | None = None, actor_id: str | None = None, limit: int = Query(100, ge=1, le=100),
-    db: Session = Depends(get_db),
+    routine: bool = False, db: Session = Depends(get_db),
 ):
     """The newest `limit` entries (the admin Overview shows the latest few from here)."""
-    clause, params = _audit_filter(action, actor_id)
+    clause, params = _audit_filter(action, actor_id, routine=routine)
     rows = db.execute(
         text(f"{_AUDIT_SELECT} {clause} ORDER BY a.ts DESC, a.id DESC LIMIT :limit"), {**params, "limit": limit},
     ).mappings().all()
@@ -122,12 +141,14 @@ def list_audit_log(
 def list_audit_log_paged(
     page: int = Query(1, ge=1), action: str | None = None, actor_id: str | None = None,
     category: str | None = None, q: str | None = None, period: str | None = None,
+    start: datetime | None = None, end: datetime | None = None, routine: bool = False,
     db: Session = Depends(get_db),
 ):
     """The audit log, 25 entries at a time, newest first: `{items, total, page, page_size}`.
-    Filters: `category` (area), `q` (a name: who did it, or who / what it was done to), `period`
-    (today, 7d, 30d, 90d, all). Without filters it is the whole log."""
-    clause, params = _audit_filter(action, actor_id, category, q, period)
+    Filters: `action` (event type), `actor_id` (who), `category` (area), `q` (a name, ticket number
+    or id: who did it, or who / what it was done to), `period` (24h, today, 7d, 30d, 90d, all) or
+    `start` / `end` (a custom range). Routine sign-in activity only with `routine=true`."""
+    clause, params = _audit_filter(action, actor_id, category, q, period, routine=routine, start=start, end=end)
     total = db.execute(text(f"SELECT count(*) FROM audit_log a {clause}"), params).scalar_one()
     rows = db.execute(
         text(f"{_AUDIT_SELECT} {clause} ORDER BY a.ts DESC, a.id DESC LIMIT :limit OFFSET :offset"),
@@ -138,13 +159,14 @@ def list_audit_log_paged(
 
 @router.get("/audit-log/new")
 def count_new_audit_entries(
-    since: datetime, action: str | None = None, category: str | None = None, q: str | None = None,
-    period: str | None = None, db: Session = Depends(get_db),
+    since: datetime, action: str | None = None, actor_id: str | None = None, category: str | None = None,
+    q: str | None = None, period: str | None = None, start: datetime | None = None, end: datetime | None = None,
+    routine: bool = False, db: Session = Depends(get_db),
 ):
     """How many entries matching the same filters were added after `since` (the newest one the
-    page shows). The page asks every 15 seconds and reloads only when this is above 0, so keeping
-    it live costs one small indexed count."""
-    clause, params = _audit_filter(action, None, category, q, period, since)
+    page shows). The page asks every 15 seconds and offers to show them, so keeping it live costs
+    one small indexed count."""
+    clause, params = _audit_filter(action, actor_id, category, q, period, since, routine=routine, start=start, end=end)
     return {"count": int(db.execute(text(f"SELECT count(*) FROM audit_log a {clause}"), params).scalar_one())}
 
 
@@ -160,3 +182,80 @@ def list_audit_log_actions(db: Session = Depends(get_db)):
     without hardcoding a list that would drift from what log_action() callers actually use."""
     rows = db.execute(text("SELECT DISTINCT action FROM audit_log ORDER BY action")).all()
     return [r[0] for r in rows]
+
+
+@router.get("/audit-log/overview")
+def audit_log_overview(db: Session = Depends(get_db)):
+    """The Audit Log page's summary cards and filter choices (routine sign-ins left out):
+    `summary` {total, last_24h, people, changes} (changes = people added / changed / deactivated
+    and access decisions), `actors` [{id, name, role}] who have entries, and `events`
+    [{action, label, category, category_label}] that occur, for the "Event type" filter."""
+    hidden = {"routine": list(ROUTINE_ACTIONS)}
+    summary = db.execute(
+        text("""SELECT count(*) AS total,
+                       count(*) FILTER (WHERE ts >= now() - interval '24 hours') AS last_24h,
+                       count(DISTINCT actor_id) AS people,
+                       count(*) FILTER (WHERE left(action, 5) = 'user_' OR action IN ('approval_approved', 'approval_rejected'))
+                         AS changes
+                  FROM audit_log WHERE action <> ALL(:routine)"""),
+        hidden,
+    ).mappings().one()
+    actors = db.execute(
+        text("""SELECT DISTINCT ON (a.actor_id) a.actor_id, COALESCE(u.name, a.actor_name) AS name,
+                       COALESCE(u.role, a.actor_role) AS role
+                  FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+                 WHERE a.actor_id IS NOT NULL AND a.action <> ALL(:routine)
+                 ORDER BY a.actor_id, a.ts DESC"""),
+        hidden,
+    ).mappings().all()
+    codes = db.execute(
+        text("SELECT action, max(category) AS category FROM audit_log WHERE action <> ALL(:routine) GROUP BY action"),
+        hidden,
+    ).mappings().all()
+    return {
+        "summary": {k: int(v) for k, v in summary.items()},
+        "actors": sorted(({"id": str(a["actor_id"]), "name": a["name"],
+                           "role": ROLE_LABEL.get(a["role"]) if a["role"] else None} for a in actors),
+                         key=lambda a: (a["name"] or "").lower()),
+        "events": sorted(({"action": c["action"], "label": event_label(c["action"]),
+                           "category": c["category"] or "other",
+                           "category_label": CATEGORIES.get(c["category"] or "other", "Other")} for c in codes),
+                         key=lambda e: (e["category_label"], e["label"])),
+    }
+
+
+AUDIT_EXPORT_LIMIT = 10_000
+
+
+def _csv_safe(value):
+    """Spreadsheet formula injection: text starting with = + - @ (or tab / CR) gets an apostrophe."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
+@router.get("/audit-log/export.csv")
+def export_audit_log(
+    action: str | None = None, actor_id: str | None = None, category: str | None = None, q: str | None = None,
+    period: str | None = None, start: datetime | None = None, end: datetime | None = None,
+    db: Session = Depends(get_db),
+):
+    """The same entries the page shows for these filters (newest first, at most 10,000), as CSV:
+    when, who, role, event, what happened, area, target, where, why."""
+    clause, params = _audit_filter(action, actor_id, category, q, period, start=start, end=end)
+    rows = db.execute(
+        text(f"{_AUDIT_SELECT} {clause} ORDER BY a.ts DESC, a.id DESC LIMIT :limit"), {**params, "limit": AUDIT_EXPORT_LIMIT},
+    ).mappings().all()
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["When", "Who", "Role", "Event", "What happened", "Area", "Target type", "Target", "Where", "Why"])
+    for r in rows:
+        e = _audit_entry(r)
+        what = e["text"] + (f" ({e['note']})" if e["note"] else "")
+        writer.writerow([_csv_safe(v) for v in (
+            r["ts"].strftime("%Y-%m-%d %H:%M:%S"), e["actor_name"], e["actor_role"] or "", e["event"], what,
+            e["category_label"], e["target_type_label"], e["target_label"] or "", e["where"], e["why"] or "")])
+    return Response(
+        content=out.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="audit-log.csv"'},
+    )

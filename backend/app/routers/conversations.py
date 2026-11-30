@@ -85,7 +85,7 @@ def list_conversations(current_user: User = Depends(get_current_user), db: Sessi
                    EXISTS (SELECT 1 FROM tickets t JOIN agent_runs r ON r.id = t.run_id
                             WHERE r.conversation_id = c.id) AS has_ticket,
                    EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
-                            AND m.routed_to LIKE 'STAFF\_%') AS work_help
+                            AND m.routed_to LIKE 'STAFF\\_%') AS work_help
                FROM conversations c WHERE c.user_id = :uid
               ORDER BY last_activity_at DESC, c.created_at DESC
               LIMIT :keep"""

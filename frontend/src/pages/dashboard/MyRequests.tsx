@@ -1,17 +1,25 @@
-/** My requests: the access requests I asked for through the assistant (GET /api/approvals/mine),
- * with who decides them, their status and, if rejected, why. A rejected request can be sent again
- * with more detail and, if that was the problem, a different access level
- * (POST /api/approvals/{id}/resubmit): once per rejection, up to 3 attempts. The bell and email for
- * a decision link here. Every role has it: anyone can ask the assistant for access. */
-import { useEffect, useState } from "react";
+/** My requests: track everything I asked for in one place (GET /api/track): tickets, access
+ * requests and leave, like Request Hub's tracking. Each row shows what it is, a small step bar and
+ * the current status; opening it shows a dated timeline (who did what), a link to the full ticket,
+ * and, for a rejected access request, "Send again with more detail"
+ * (POST /api/approvals/{id}/resubmit: once per rejection, up to 3 attempts). Private HR cases stay
+ * on Talk to HR. Every role has it; the bell and email for a decision link here.
+ *
+ * Accessibility: the filter is a group of pressed buttons; each row's details are a disclosure
+ * (aria-expanded / aria-controls); the step bar is an ordered list that says each step's state in
+ * words; the timeline is an ordered list with <time>. */
+import { CalendarDays, Check, ChevronDown, KeyRound, Ticket, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { apiGet, apiPost } from "../../api/client";
-import type { MyAccessRequest } from "../../api/types";
+import type { MyAccessRequest, TrackItem, TrackResponse, TrackStep } from "../../api/types";
+import DashboardHeader from "../../components/dashboard/DashboardHeader";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import InfoBanner from "../../components/ui/InfoBanner";
 import Panel from "../../components/ui/Panel";
-import DashboardHeader from "../../components/dashboard/DashboardHeader";
 import PageTransition from "../../design/pageTransition";
 
 const LEVELS = [
@@ -21,68 +29,196 @@ const LEVELS = [
 ];
 const MAX_ATTEMPTS = 3;
 
+const KIND: Record<TrackItem["kind"], { label: string; icon: LucideIcon }> = {
+  ticket: { label: "Ticket", icon: Ticket },
+  access: { label: "Access request", icon: KeyRound },
+  leave: { label: "Leave", icon: CalendarDays },
+};
+
+type Filter = "open" | "finished" | "all";
+
 const fieldStyle: React.CSSProperties = {
   display: "block", width: "100%", marginTop: 4, padding: "var(--space-2)", minHeight: 44, borderRadius: "var(--radius-sm)",
   background: "var(--bg-elevated)", border: "1px solid var(--border-strong)", color: "var(--text-primary)",
   fontFamily: "var(--font-body)", fontSize: "0.875rem",
 };
 const labelStyle: React.CSSProperties = { fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 600 };
+const muted: React.CSSProperties = { fontSize: "0.8125rem", color: "var(--text-muted)" };
 
-function statusTone(status: string): "success" | "warning" | "danger" {
-  if (status === "approved") return "success";
-  if (status === "rejected") return "danger";
-  return "warning";
+function timeAgo(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return days < 30 ? `${days}d ago` : new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-const statusText: Record<string, string> = { pending: "waiting for approval", approved: "approved", rejected: "not approved" };
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+function tone(item: TrackItem): "success" | "danger" | "warning" | "info" {
+  if (item.state === "done") return "success";
+  if (item.state === "declined") return "danger";
+  return item.status_label.startsWith("Waiting for your") ? "warning" : "info";
+}
 
 export default function MyRequests() {
-  const [requests, setRequests] = useState<MyAccessRequest[] | null>(null);
+  const [data, setData] = useState<TrackResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("open");
+  const [chosen, setChosen] = useState(false);
 
-  useEffect(() => {
-    apiGet<MyAccessRequest[]>("/approvals/mine")
-      .then(setRequests)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load your requests"));
-  }, []);
+  const load = useCallback(() => {
+    apiGet<TrackResponse>("/track")
+      .then((d) => {
+        setData(d);
+        // Nothing in progress: start on "Finished" so the page isn't empty.
+        if (!chosen && d.counts.open === 0 && d.counts.finished > 0) setFilter("finished");
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Your requests couldn't be loaded."));
+  }, [chosen]);
+
+  useEffect(load, [load]);
 
   if (error) return <Panel style={{ padding: "var(--space-5)", color: "var(--danger)" }}>{error}</Panel>;
+
+  const items = (data?.items ?? []).filter((i) => filter === "all" || (filter === "open" ? i.state === "open" : i.state !== "open"));
+  const FILTERS: { key: Filter; label: string; count?: number }[] = [
+    { key: "open", label: "In progress", count: data?.counts.open },
+    { key: "finished", label: "Finished", count: data?.counts.finished },
+    { key: "all", label: "All" },
+  ];
 
   return (
     <PageTransition routeKey="my-requests">
       <div>
-        <DashboardHeader title="My requests" subtitle="Access you've asked for through the assistant." />
-        <InfoBanner id="my-requests">
-          When you ask the assistant for access (for example "I need access to Jira"), an admin approves or rejects it. If
-          it's not approved, you can send it again here with more detail, or ask for a smaller access level.
+        <DashboardHeader title="My requests" subtitle="Track everything you've asked for: tickets, access and leave." />
+        <InfoBanner id="my-requests-track">
+          Open a request to see each step and who did what. Access requests go to your manager (or an admin), leave
+          goes to HR, and tickets go to IT support or HR. You're notified at every step.
         </InfoBanner>
-        {notice && <p role="status" style={{ fontSize: "0.875rem", color: "var(--accent-primary)", margin: "0 0 var(--space-3)" }}>{notice}</p>}
+        {notice && <p role="status" style={{ fontSize: "0.875rem", color: "var(--accent-primary)", margin: "0 0 var(--space-3)", fontWeight: 600 }}>{notice}</p>}
 
-        {!requests ? (
+        <div role="group" aria-label="Show" className="track__filters">
+          {FILTERS.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              aria-pressed={filter === f.key}
+              className={`track__filter${filter === f.key ? " track__filter--on" : ""}`}
+              onClick={() => { setChosen(true); setFilter(f.key); }}
+            >
+              {f.label}
+              {f.count !== undefined && <span className="track__count">{f.count}</span>}
+            </button>
+          ))}
+        </div>
+
+        {!data ? (
           <Panel style={{ padding: "var(--space-5)" }}>Loading...</Panel>
-        ) : requests.length === 0 ? (
+        ) : items.length === 0 ? (
           <Panel style={{ padding: "var(--space-5)" }}>
             <p style={{ fontSize: "0.875rem", margin: 0 }}>
-              You haven't asked for any access yet. Ask the assistant, for example "I need access to Jira".
+              {filter === "open"
+                ? "Nothing in progress. When you ask the assistant for something (leave, access, or help that needs a person), it shows up here."
+                : "Nothing here yet."}
             </p>
           </Panel>
         ) : (
-          <ul aria-label="Your access requests" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-4)" }}>
-            {requests.map((r) => (
-              <RequestCard key={r.id} request={r} onResubmitted={(next, message) => { setRequests(next); setNotice(message); }} />
-            ))}
-          </ul>
+          <Panel style={{ padding: 0, overflow: "hidden" }}>
+            <ul aria-label="Your requests" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+              {items.map((item) => (
+                <TrackRow
+                  key={`${item.kind}-${item.id}`}
+                  item={item}
+                  onResubmitted={(message) => { setNotice(message); load(); }}
+                />
+              ))}
+            </ul>
+          </Panel>
         )}
       </div>
     </PageTransition>
   );
 }
 
-function RequestCard({ request: r, onResubmitted }: {
-  request: MyAccessRequest; onResubmitted: (next: MyAccessRequest[], message: string) => void;
-}) {
-  const system = r.payload.system ?? "a system";
+function StepBar({ steps }: { steps: TrackStep[] }) {
+  return (
+    <ol className="track__steps" aria-label="Progress">
+      {steps.map((s, i) => (
+        <li key={`${s.label}-${i}`} className={`track__step track__step--${s.state}`}>
+          <span className="track__dot" aria-hidden="true">
+            {s.state === "done" && <Check size={11} strokeWidth={3} />}
+            {s.state === "failed" && <X size={11} strokeWidth={3} />}
+          </span>
+          <span className="track__step-label">{s.label}</span>
+          <span className="sr-only">
+            {{ done: " (done)", current: " (now)", todo: " (not yet)", failed: " (no)" }[s.state]}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function TrackRow({ item, onResubmitted }: { item: TrackItem; onResubmitted: (message: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const { label: kindLabel, icon: Icon } = KIND[item.kind];
+  const detailsId = `track-${item.kind}-${item.id}`;
+
+  return (
+    <li style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+      <div className="track__row">
+        <span className="track__icon" aria-hidden="true"><Icon size={18} /></span>
+        <div style={{ minWidth: 0 }}>
+          <p style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 600, color: "var(--text-primary)" }}>{item.title}</p>
+          <p style={{ ...muted, margin: "2px 0 0" }}>
+            {kindLabel} · {item.ref} · updated {timeAgo(item.updated_at)}
+          </p>
+        </div>
+        <StepBar steps={item.steps} />
+        <div className="track__side">
+          <Badge label={item.status_label} tone={tone(item)} />
+          <button
+            type="button"
+            className="track__toggle"
+            aria-expanded={open}
+            aria-controls={detailsId}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {open ? "Hide" : "Details"}
+            <ChevronDown size={16} aria-hidden="true" style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 0.15s" }} />
+            <span className="sr-only">: {item.title}</span>
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <div id={detailsId} className="track__details">
+          <ol className="track__timeline" aria-label="What happened">
+            {item.timeline.map((t, i) => (
+              <li key={i}>
+                <time dateTime={t.at} style={muted}>{when(t.at)}</time>
+                <span style={{ fontSize: "0.875rem" }}>{t.text}</span>
+              </li>
+            ))}
+          </ol>
+          {item.link && (
+            <Link to={item.link} style={{ fontSize: "0.875rem", fontWeight: 600 }}>
+              Open ticket {item.ref} →
+            </Link>
+          )}
+          {item.access && <AccessActions request={item.access} onResubmitted={onResubmitted} />}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** A rejected access request: why, and "Send again with more detail" (unchanged rules). */
+function AccessActions({ request: r, onResubmitted }: { request: MyAccessRequest; onResubmitted: (message: string) => void }) {
   const [open, setOpen] = useState(false);
   const [level, setLevel] = useState(r.payload.access_level ?? "read");
   const [detail, setDetail] = useState("");
@@ -97,7 +233,7 @@ function RequestCard({ request: r, onResubmitted }: {
     try {
       const next = await apiPost<MyAccessRequest[]>(`/approvals/${r.id}/resubmit`, { justification: detail.trim(), access_level: level });
       const sent = next.find((n) => n.resubmitted_from === r.id);
-      onResubmitted(next, `Sent again${sent?.approver_name ? ` to ${sent.approver_name}` : ""}. You'll get a notification when they decide.`);
+      onResubmitted(`Sent again${sent?.approver_name ? ` to ${sent.approver_name}` : ""}. You'll get a notification when they decide.`);
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "That didn't work. Please try again.");
     } finally {
@@ -105,66 +241,36 @@ function RequestCard({ request: r, onResubmitted }: {
     }
   }
 
+  if (r.status !== "rejected") return null;
   return (
-    <li>
-      <Panel style={{ padding: "var(--space-5)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", flexWrap: "wrap" }}>
-          <h2 style={{ fontSize: "1rem", margin: 0 }}>{system}</h2>
-          <Badge label={statusText[r.status] ?? r.status} tone={statusTone(r.status)} />
-          {r.attempt > 1 && <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>Attempt {r.attempt} of {MAX_ATTEMPTS}</span>}
-        </div>
-        <p style={{ fontSize: "0.875rem", color: "var(--text-secondary)", margin: "var(--space-2) 0" }}>
-          <strong>{r.payload.access_level ?? "access"}</strong> access{r.payload.justification ? `: "${r.payload.justification}"` : ""}
-        </p>
-        <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", margin: 0 }}>
-          Asked {new Date(r.created_at).toLocaleString()}
-          {r.approver_name && ` · ${r.status === "pending" ? "Waiting for" : "Decided by"} ${r.approver_name}`}
-          {r.decided_at && ` · ${new Date(r.decided_at).toLocaleString()}`}
-        </p>
-
-        {r.comment && (
-          <div style={{
-            marginTop: "var(--space-3)", padding: "var(--space-3)", borderRadius: "var(--radius-md)", fontSize: "0.875rem",
-            background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)",
-            borderLeft: `4px solid ${r.status === "rejected" ? "var(--danger)" : "var(--success)"}`,
-          }}>
-            <strong>{r.status === "rejected" ? "Why it wasn't approved:" : "Note:"}</strong> {r.comment}
+    <div style={{ display: "grid", gap: "var(--space-3)" }}>
+      {r.attempt > 1 && <p style={{ ...muted, margin: 0 }}>Attempt {r.attempt} of {MAX_ATTEMPTS}</p>}
+      {!r.resubmitted && !r.can_resubmit && (
+        <p style={{ ...muted, margin: 0 }}>This was tried {MAX_ATTEMPTS} times. If you still need it, please talk to IT support.</p>
+      )}
+      {r.can_resubmit && !open && (
+        <div><Button onClick={() => setOpen(true)}>Send again with more detail</Button></div>
+      )}
+      {r.can_resubmit && open && (
+        <form onSubmit={send} style={{ display: "grid", gap: "var(--space-3)", maxWidth: 640 }}>
+          <label style={labelStyle}>
+            Access level
+            <select value={level} onChange={(e) => setLevel(e.target.value)} style={fieldStyle}>
+              {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
+            </select>
+          </label>
+          <label style={labelStyle}>
+            What's changed, or what more can you tell them? (at least 10 characters)
+            <textarea required rows={3} value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={1000} style={fieldStyle}
+              placeholder="e.g. I only need to read the sales dashboards for the Q3 report, for two weeks." />
+          </label>
+          {problem && <p role="alert" style={{ margin: 0, fontSize: "0.8125rem", color: "var(--danger)" }}>{problem}</p>}
+          <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+            <Button type="submit" disabled={saving || tooShort}>Send again</Button>
+            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
           </div>
-        )}
-
-        {r.status === "rejected" && r.resubmitted && (
-          <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", margin: "var(--space-3) 0 0" }}>You sent this request again (see above).</p>
-        )}
-        {r.status === "rejected" && !r.resubmitted && !r.can_resubmit && (
-          <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", margin: "var(--space-3) 0 0" }}>
-            This was tried {MAX_ATTEMPTS} times. If you still need it, please talk to IT support.
-          </p>
-        )}
-
-        {r.can_resubmit && !open && (
-          <Button onClick={() => setOpen(true)} style={{ marginTop: "var(--space-3)" }}>Send again with more detail</Button>
-        )}
-        {r.can_resubmit && open && (
-          <form onSubmit={send} style={{ marginTop: "var(--space-3)", display: "grid", gap: "var(--space-3)" }}>
-            <label style={labelStyle}>
-              Access level
-              <select value={level} onChange={(e) => setLevel(e.target.value)} style={fieldStyle}>
-                {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-              </select>
-            </label>
-            <label style={labelStyle}>
-              What's changed, or what more can you tell them? (at least 10 characters)
-              <textarea required rows={3} value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={1000} style={fieldStyle}
-                placeholder="e.g. I only need to read the sales dashboards for the Q3 report, for two weeks." />
-            </label>
-            {problem && <p role="alert" style={{ margin: 0, fontSize: "0.8125rem", color: "var(--danger)" }}>{problem}</p>}
-            <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
-              <Button type="submit" disabled={saving || tooShort}>Send again</Button>
-              <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            </div>
-          </form>
-        )}
-      </Panel>
-    </li>
+        </form>
+      )}
+    </div>
   );
 }

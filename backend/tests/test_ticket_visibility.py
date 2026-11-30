@@ -81,9 +81,11 @@ def test_admin_sees_everything():
         assert len(tickets) == conn.execute(text("SELECT count(*) FROM tickets")).scalar()
 
 
-def test_no_manager_role_left_and_one_it_support():
+def test_old_manager_accounts_gone_and_one_it_support():
+    # The old ticket-working managers became IT support (migration 0007). The manager role that
+    # exists now (migration 0023) approves their team's access requests; the demo has one: Maya.
     with get_engine().connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM users WHERE role = 'manager'")).scalar() == 0
+        assert conn.execute(text("SELECT email FROM users WHERE role = 'manager'")).scalars().all() == ["maya.manager@acme.test"]
         assert conn.execute(text("SELECT email FROM users WHERE role = 'it_support'")).scalars().all() == [IVAN]
     res = client.post("/api/auth/login", json={"email": "mark.manager@acme.test", "password": PASSWORD})
     assert res.status_code == 401
@@ -204,11 +206,12 @@ def test_it_support_can_open_only_runs_behind_their_tickets():
 
 
 def test_it_support_has_no_approvals_or_company_dashboards():
-    # IT support uses the assistant / Talk to HR like an employee, but approvals are the admin's.
+    # IT support uses the assistant / Talk to HR like an employee, but approvals are for managers and admins.
     assert client.get("/api/approvals?status=pending", headers=_h(IVAN)).json() == []
     assert client.get("/api/analytics/kpis", headers=_h(IVAN)).status_code == 403
 
 
 def test_admin_decides_access_requests():
+    # Admins see every waiting request: addressed to them, or to the requester's manager.
     pending = client.get("/api/approvals?status=pending", headers=_h(ALEX)).json()
-    assert all(_user_role(a["approver_id"]) == "admin" for a in pending)
+    assert all(_user_role(a["approver_id"]) in ("admin", "manager") for a in pending)

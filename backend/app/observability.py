@@ -37,10 +37,6 @@ def _get_client():
         return None
 
 
-def is_enabled() -> bool:
-    return _get_client() is not None
-
-
 def trace_run_start(run_id: str, user_id: str, query: str) -> None:
     client = _get_client()
     if client is None:

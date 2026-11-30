@@ -3,14 +3,10 @@
 We approximate tokens as ~1.3x word count (a reasonable rule of thumb for English with a
 BPE-style tokenizer), so target chunk size is expressed directly in words for simplicity.
 """
-import re
 from dataclasses import dataclass
 
-TARGET_WORDS_MIN = 230  # ~300 tokens
 TARGET_WORDS_MAX = 380  # ~500 tokens
 OVERLAP_WORDS = 40
-
-HEADING_RE = re.compile(r"^(#{1,3}\s+.+|[A-Z][A-Za-z0-9 /&'-]{2,60}:)$", re.MULTILINE)
 
 
 @dataclass

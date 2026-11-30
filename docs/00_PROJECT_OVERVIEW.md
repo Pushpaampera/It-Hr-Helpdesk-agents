@@ -12,12 +12,16 @@ the manager-only Team page was removed on 2026-11-20 — see `docs/07_CHANGELOG.
 - **employee** — asks the AI Assistant questions (answers, leave requests, password help,
   payslips, access requests), follows their own tickets, Talk to HR for private matters. Sees
   only their own data.
+- **manager** (since 2026-11-28; a new, narrower role) — everything an employee does for
+  themselves, plus Approvals for access requests from the people who report to them, and an
+  Overview of who in their team is away (approved leave: type and dates only). No HR records,
+  payslips, other people's tickets or reports.
 - **it_support** — works IT / General tickets the AI couldn't solve (including forgotten passwords:
   they reset those in each system's own tools, and issue a temporary HelpDesk password from a
   "can't sign in" ticket), and uses the assistant and Talk to HR for their own needs.
 - **hr** — HR Dashboard (leave approvals, who's away), HR tickets, Private Cases (HR only, not
   even admin), Company Policies.
-- **admin** — decides access requests (Approvals), People, Company Policies, Control
+- **admin** — decides access requests from people with no manager, and can step in on any (Approvals), People, Company Policies, Control
   Room, Reinforcement Lab, Evaluation, Costs, Audit Log; answers IT/HR questions on tickets.
 
 The sidebar per role is `frontend/src/layouts/navItems.ts`.
@@ -30,6 +34,7 @@ Every role lands on Overview after signing in; each role has its own Overview.
 | Role | Email |
 |------|-------|
 | employee | emma.employee@acme.test (main demo employee; also priya.sharma@ and aiden.ramirez@acme.test) |
+| manager | maya.manager@acme.test (manages Emma, Priya and Aiden) |
 | it_support | ivan.it@acme.test |
 | hr | hannah.hr@acme.test |
 | admin | alex.admin@acme.test |
