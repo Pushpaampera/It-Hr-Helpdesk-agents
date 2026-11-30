@@ -174,6 +174,10 @@ function EmployeeContent({ refreshKey, itSupport = false }: { refreshKey: number
           <li>The assistant answers from company guides and policies.</li>
           <li>If that doesn't fix it, say so and it'll raise a ticket for a person.</li>
         </ol>
+        <p style={{ margin: "var(--space-3) 0 0", fontSize: "0.8125rem" }}>
+          Rather skip the assistant?{" "}
+          <Link to="/app/tickets?new=1" style={{ color: "var(--accent-primary)", fontWeight: 600 }}>Raise a ticket yourself</Link>
+        </p>
       </Section>
       <PrivateHrSection />
     </>

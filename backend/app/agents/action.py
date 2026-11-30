@@ -96,7 +96,7 @@ def _mock_tool_call(query: str) -> dict | None:
     if "password" in q and any(w in q for w in ("reset", "forgot", "forgotten", "expired", "recover")):
         return {"name": "reset_password", "arguments": {}}
     if "access" in q:
-        system_match = re.search(r"access to (?:the )?([A-Za-z0-9 ]+?)(?:\s+(?:system|tool|app))?(?:\s+(?:for|to|so)\b.*)?[.\s]*$",
+        system_match = re.search(r"access to (?:the )?([A-Za-z0-9 ]+?)(?:\s+(?:system|tool|app))?(?:\s+(?:for|to|so)\b.*)?[.?!\s]*$",
                                  query, re.IGNORECASE)
         name = system_match.group(1).strip() if system_match else ""
         # Keep names the way people write them (GitHub, Jira); only fix all-lowercase ones.

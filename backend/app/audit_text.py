@@ -55,6 +55,7 @@ _TICKET = {
     "reopened": "Reopened ticket {n}",
     "priority_change": "Changed the priority of ticket {n}",
     "deadline_extended": "Extended the deadline of ticket {n}",
+    "escalated": "Told the admins that ticket {n} is overdue",
     "follower_added": "Added a follower to ticket {n}",
     "follower_removed": "Removed a follower from ticket {n}",
     "message": "Replied on ticket {n}",
@@ -96,7 +97,8 @@ EVENT_LABEL = {
     "staff_assistant_used": "Staff Assistant used",
     "ticket_created": "Ticket raised", "ticket_assigned": "Ticket assigned", "ticket_status_change": "Status changed",
     "ticket_resolved": "Ticket resolved", "ticket_reopened": "Ticket reopened", "ticket_priority_change": "Priority changed",
-    "ticket_deadline_extended": "Deadline extended", "ticket_follower_added": "Follower added",
+    "ticket_deadline_extended": "Deadline extended", "ticket_escalated": "Overdue ticket escalated",
+    "ticket_follower_added": "Follower added",
     "ticket_follower_removed": "Follower removed", "ticket_message": "Replied to employee",
     "ticket_question": "Asked the employee", "ticket_employee_reply": "Employee replied",
     "ticket_note": "Staff note", "ticket_internal_note": "Staff note", "ticket_consult_asked": "Asked for help",
@@ -123,7 +125,7 @@ _DANGER = {"sign_in_failed", "login_locked", "guard_blocked", "password_reset_bl
 _SUCCESS = {"approval_approved", "leave_request_approved", "leave_approved", "ticket_resolved", "user_created",
             "user_reactivated", "reset_password", "policy_added"}
 # Hand-overs and edits (blue): who works on it, or what changed.
-_INFO = {"ticket_assigned", "ticket_status_change", "ticket_priority_change", "ticket_deadline_extended",
+_INFO = {"ticket_assigned", "ticket_status_change", "ticket_priority_change", "ticket_deadline_extended", "ticket_escalated",
          "ticket_consult_asked", "ticket_consult_answered", "ticket_reopened", "user_updated", "policy_updated",
          "leave_request_undo", "request_access_resubmitted", "password_reset_done", "unlock_account",
          "change_password", "set_personal_email"}
@@ -327,6 +329,8 @@ def where(action: str, actor_name: str | None, actor_id: str | None, target_labe
     d = detail or {}
     if d.get("page") == "sign-in page" or (action == "ticket_created" and "sign-in page" in str(d.get("note"))):
         return "Sign-in page (Forgot password?)"
+    if action == "ticket_created" and "with the form" in str(d.get("note")):
+        return "Tickets page, Raise a ticket form"
     if action.startswith("password_reset"):
         return "AI assistant chat"
     if action == "reset_password":

@@ -287,8 +287,14 @@ export type TicketDetail = {
       /** For "password_help": which password (microsoft / windows / git / payroll / hr_portal / other). */
       account?: string;
       account_label?: string;
-      /** "sign_in_page" when it was asked for without signing in. */
+      /** "sign_in_page" when it was asked for without signing in; "form" when it was raised
+       * directly with "Raise a ticket" (no AI). */
       source?: string;
+      /** Form tickets: the topic picked, the subject, and who filled the form in (staff may raise one
+       * for someone else). */
+      topic?: string;
+      subject?: string;
+      raised_by_name?: string;
     };
   };
   events: TicketEvent[];

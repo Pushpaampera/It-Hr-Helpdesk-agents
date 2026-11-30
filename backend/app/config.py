@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     LOGIN_MAX_FAILURES_PER_IP: int = 20
     LOGIN_WINDOW_MINUTES: int = 15
 
+    # Automatic ticket follow-up (app/sla_watch.py): halfway and overdue reminders to the person
+    # working a ticket, and the admins told when the reminders keep being ignored. Checked every
+    # SLA_WATCH_INTERVAL_MINUTES. false = no reminders at all (tests turn it off).
+    SLA_WATCH_ENABLED: bool = True
+    SLA_WATCH_INTERVAL_MINUTES: int = 5
+
     # Direct HR contact shown to employees for confidential matters (complaints, conflicts,
     # personal issues). Not secrets. HR_CONTACT_PHONE is optional: leave it empty to hide it.
     HR_CONTACT_EMAIL: str = "hr@acme.test"

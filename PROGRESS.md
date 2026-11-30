@@ -6,6 +6,27 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
+## 2026-11-30 (later): "Raise a ticket" form (no AI), NOT yet committed
+- Anyone can raise an IT / HR ticket with a form on the Tickets page; staff can raise one for an
+  employee. Same routing, deadline, follow-up and audit as AI tickets. No migration.
+- **Not yet committed**: new `backend/tests/test_raise_ticket.py`; edited
+  `backend/app/agents/ticketing.py`, `backend/app/routers/tickets.py`, `backend/app/audit_text.py`,
+  `frontend/src/pages/dashboard/Tickets.tsx`, `frontend/src/components/chat/RoleSidePanel.tsx`,
+  `frontend/src/api/types.ts` and the docs.
+- **Open**: try it in the browser (not checked in one).
+
+## 2026-11-30: automatic follow-up for stuck tickets, NOT yet committed
+- Halfway reminder, repeated overdue reminders (bell, desktop and in-page pop-up) until staff act,
+  admins told after 3 ignored reminders. Migration 0024 applied (backup first).
+- **Not yet committed**: new `backend/migrations/0024_ticket_sla_alerts.sql`, `backend/app/sla_watch.py`,
+  `backend/tests/test_sla_watch.py`, `frontend/src/notifications/FollowUpToast.tsx`; edited
+  `backend/app/main.py`, `backend/app/config.py`, `.env.example`, `backend/app/audit_text.py`,
+  `backend/app/seed/generators/demo_data.py`, `backend/tests/conftest.py`,
+  `frontend/src/components/NotificationBell.tsx`, `frontend/src/pages/dashboard/Tickets.tsx` and the docs.
+- **Open**: try it in the browser (it wasn't checked in one); restart the backend if its
+  auto-reload got stuck; optional `.env` lines `SLA_WATCH_ENABLED` / `SLA_WATCH_INTERVAL_MINUTES`
+  (defaults: on, 5 minutes). Auto-reassign was left out (teams are small).
+
 ## 2026-11-29 (last): Audit Log redesigned, NOT yet committed
 - Edited `backend/app/routers/admin.py`, `backend/app/audit_text.py`, `backend/tests/test_audit_log.py`,
   `backend/tests/test_paging.py`, `frontend/src/pages/dashboard/AuditLog.tsx`, `frontend/src/api/types.ts`,

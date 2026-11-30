@@ -43,6 +43,19 @@ person turns it on for their computer ("Pop-ups on this computer", in the bell o
 desktop pop-ups while HelpDesk is open but they're in another tab or app (title only). The tab
 title shows the unread count.
 
+**Raising a ticket**: two ways. The assistant raises one when it can't solve something, or anyone
+raises one themselves with **Raise a ticket** on the Tickets page (no AI: team, topic, subject,
+description, priority, files; `POST /api/tickets`). Staff can raise one for an employee who
+phoned or came to the desk. Both go through `insert_ticket` (`agents/ticketing.py`), so routing,
+deadline, follow-up and audit are the same. Employees can't pick urgent.
+
+**Ticket follow-up** (`app/sla_watch.py`, every 5 minutes): halfway to a ticket's deadline, if
+nobody has touched it, the person working it is reminded. Once it is overdue they are reminded
+again and again (1 h urgent, 2 h high, 4 h medium, 12 h low) until a staff member acts, extends the
+deadline or solves it. After 3 ignored reminders every admin is told (and the employee hears it
+was flagged). These reminders also pop up inside HelpDesk (`FollowUpToast`). Each one is a line on
+the ticket's history. `SLA_WATCH_ENABLED=false` turns it off.
+
 **My requests** (every role) tracks everything the person asked for in one list: tickets, access
 requests and leave, each with a step bar (e.g. Asked → With Maya → Granted), its status, and a
 dated timeline on "Details" (`GET /api/track`). Private HR cases stay on Talk to HR.

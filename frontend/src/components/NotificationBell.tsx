@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 
 import { apiGet, apiPost, apiPut } from "../api/client";
 import DesktopAlertsToggle from "../notifications/DesktopAlertsToggle";
+import FollowUpToast, { FOLLOW_UP_KINDS } from "../notifications/FollowUpToast";
 import { showDesktopAlerts } from "../notifications/desktopAlerts";
 import { useUnreadStore } from "../store/unreadStore";
 import type { AppNotification, EmailPreference, NotificationList, NotificationPreferences } from "../api/types";
@@ -46,6 +47,8 @@ export default function NotificationBell() {
   const [announcement, setAnnouncement] = useState("");
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
   const [prefsSaved, setPrefsSaved] = useState("");
+  // Ticket follow-up reminders that arrived while this tab was open (shown as an in-page pop-up).
+  const [followUps, setFollowUps] = useState<AppNotification[]>([]);
   const lastUnread = useRef<number | null>(null);
   // Ids already seen by this tab: only ones that arrive after it opened become desktop pop-ups.
   const knownIds = useRef<Set<string> | null>(null);
@@ -79,6 +82,8 @@ export default function NotificationBell() {
               },
               () => setOpen(true),
             );
+            const urgent = fresh.filter((n) => FOLLOW_UP_KINDS.has(n.kind));
+            if (urgent.length) setFollowUps((prev) => [...urgent, ...prev.filter((p) => !urgent.some((u) => u.id === p.id))].slice(0, 10));
           }
         }
         knownIds.current = new Set(d.items.map((n) => n.id));
@@ -171,6 +176,11 @@ export default function NotificationBell() {
   return (
     <div style={{ position: "relative" }}>
       <span aria-live="polite" style={srOnly}>{announcement}</span>
+      <FollowUpToast
+        items={followUps}
+        onOpen={(n) => { setFollowUps([]); openNotification(n); }}
+        onDismiss={() => setFollowUps([])}
+      />
       <button
         ref={buttonRef}
         type="button"

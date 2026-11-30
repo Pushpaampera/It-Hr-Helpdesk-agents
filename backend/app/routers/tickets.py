@@ -26,6 +26,13 @@ a bell on the team's replies, the resolution, a deadline extension and a reopen;
 or change anything, and can stop following. Never on HR tickets (checked in _visible). Followed
 tickets show in the lists only under scope 'following'.
 
+Raising a ticket directly (POST /api/tickets, the "Raise a ticket" form): anyone signed in can
+raise an IT or HR ticket themselves, without the AI assistant. It gets the same number, routing,
+deadline, follow-up reminders, notifications and audit entries as one the Ticket Agent raises.
+Employees pick low / medium / high; only staff can mark a ticket urgent. Staff can raise a ticket
+for an employee who phoned or came to the desk (IT support for IT tickets, HR for HR tickets,
+admins for either); that employee is told.
+
 Files (attachments): anyone who can post a message can send files with it (up to 5, 10 MB each,
 types checked in app/ticket_files.py). A file has its message's visibility, so a file on an
 internal note is staff-only. Downloading uses the same rules as seeing the ticket. The person who
@@ -42,7 +49,9 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import ticket_files
-from app.agents.ticketing import FINISHED, OVERDUE_SQL, SLA_HOURS, TEAM_LABEL, due_at, team_for
+from app.agents.ticketing import (
+    FINISHED, FORM_TOPICS, OVERDUE_SQL, SLA_HOURS, TEAM_LABEL, announce_new_ticket, due_at, insert_ticket, team_for,
+)
 from app.db import get_db
 from app.deps import get_current_user, require_roles
 from app.mock_apis import it_system, record_audit
@@ -376,6 +385,129 @@ def list_staff(db: Session = Depends(get_db)):
         )
     ).mappings().all()
     return [dict(r) for r in rows]
+
+
+# ---------- raise a ticket directly (no AI) ----------
+
+FORM_PRIORITIES = ("low", "medium", "high")  # staff may also pick "urgent"
+SUBJECT_MAX = 120
+FORM_TICKETS_PER_HOUR = 10  # per person, so a stuck button or a script can't flood the queue
+
+
+def _may_raise_for_others(user: User, category: str) -> bool:
+    """IT support raise IT tickets for others, HR raise HR tickets, admins either."""
+    return user.role == "admin" or (user.role in ("it_support", "hr") and team_for(category) == user.role)
+
+
+@router.get("/requesters", dependencies=[Depends(require_roles(*STAFF_ROLES))])
+def requester_candidates(q: str = Query("", max_length=80), db: Session = Depends(get_db)):
+    """Staff raising a ticket for someone else: active people whose name matches `q` (2+
+    characters). Name, department and job title only (no emails)."""
+    term = q.strip()
+    if len(term) < 2:
+        return []
+    pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    rows = db.execute(
+        text("""SELECT id, name, department, title FROM users
+                 WHERE is_active AND name ILIKE :pattern ORDER BY name LIMIT 8"""),
+        {"pattern": pattern},
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+@router.post("", status_code=201)
+def raise_ticket(
+    background: BackgroundTasks,
+    team: str = Form(...),
+    topic: str = Form(...),
+    subject: str = Form(...),
+    description: str = Form(...),
+    priority: str = Form("medium"),
+    for_user_id: str = Form(""),
+    files: list[UploadFile] | None = File(None),
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """The "Raise a ticket" form (multipart: the fields above, optional `files`). Every check runs
+    before anything is saved; the ticket and its files are saved together or not at all. The
+    description is the first line of the ticket's history, with the files attached to it."""
+    if team not in FORM_TOPICS:
+        raise HTTPException(400, "Please choose IT or HR.")
+    if topic not in FORM_TOPICS[team]:
+        raise HTTPException(400, "Please choose what it's about from the list.")
+    is_staff = current_user.role in STAFF_ROLES
+    if priority not in FORM_PRIORITIES and not (is_staff and priority == "urgent"):
+        raise HTTPException(400, "Please choose low, medium or high priority.")
+    # The subject is shown in quotes everywhere (lists, notifications, the audit log), so it can't hold any.
+    title = " ".join(subject.replace('"', "'").split())
+    if len(title) < 3:
+        raise HTTPException(400, "Please write a short subject (at least 3 characters).")
+    if len(title) > SUBJECT_MAX:
+        raise HTTPException(400, f"Please keep the subject under {SUBJECT_MAX} characters.")
+    details = _clean(description, "what's happening")
+
+    requester = current_user
+    if for_user_id and for_user_id != str(current_user.id):
+        if not _may_raise_for_others(current_user, team):
+            raise HTTPException(403, f"Only the {TEAM_LABEL[team_for(team)]} team can raise {team} tickets for someone else.")
+        try:
+            UUID(for_user_id)
+        except ValueError:
+            raise HTTPException(400, "Please choose the person from the list.")
+        requester = db.get(User, for_user_id)
+        if not requester or not requester.is_active:
+            raise HTTPException(400, "Please choose the person from the list.")
+    on_behalf = requester.id != current_user.id
+
+    recent = db.execute(
+        text("""SELECT count(*) FROM tickets WHERE context->>'raised_by' = :me
+                  AND created_at > now() - interval '1 hour'"""),
+        {"me": str(current_user.id)},
+    ).scalar_one()
+    if recent >= FORM_TICKETS_PER_HOUR:
+        raise HTTPException(429, "You've raised a lot of tickets in the last hour. Please wait a little, or add details to one you already raised.")
+
+    checked = []
+    uploads = [f for f in (files or []) if f.filename]
+    if len(uploads) > ticket_files.MAX_FILES_PER_MESSAGE:
+        raise HTTPException(400, f"You can attach up to {ticket_files.MAX_FILES_PER_MESSAGE} files at a time.")
+    for upload in uploads:
+        data = upload.file.read(ticket_files.MAX_FILE_BYTES + 1)
+        name, content_type = ticket_files.check_file(upload.filename, data)
+        checked.append((name, content_type, data))
+
+    how = (f"Raised by {current_user.name} for {requester.name} with the form (no AI)." if on_behalf
+           else "Raised with the form, without the AI assistant.")
+    ticket = insert_ticket(
+        db, user_id=str(requester.id), category=team, priority=priority,
+        summary=f'Raised directly: "{title}". {details}',
+        context={"source": "form", "topic": topic, "subject": title, "original_question": f"{title}. {details}",
+                 "raised_by": str(current_user.id), "raised_by_name": current_user.name},
+        run_id=None, created_by=current_user.name, created_by_id=str(current_user.id), created_note=details,
+        audit_actor_id=str(current_user.id),
+        audit_detail={"note": how, "priority": priority, "category": team, "topic": topic},
+        assigned_by="HelpDesk", assigned_by_audit="HelpDesk",
+    )
+    for name, content_type, data in checked:
+        db.execute(
+            text(
+                """INSERT INTO ticket_attachments
+                       (ticket_id, event_id, uploaded_by, uploaded_by_name, filename, content_type, size_bytes, data)
+                   VALUES (:tid, :eid, :uid, :uname, :name, :ctype, :size, :data)"""
+            ),
+            {"tid": ticket["ticket_id"], "eid": ticket["created_event_id"], "uid": str(current_user.id),
+             "uname": current_user.name, "name": name, "ctype": content_type, "size": len(data), "data": data},
+        )
+    db.commit()
+
+    who = f"{current_user.name} raised it for {requester.name}" if on_behalf else f"{requester.name} raised it"
+    background.add_task(announce_new_ticket, ticket, title,
+                        f'{who} directly (no AI), about {topic.lower()}: "{title[:180]}".')
+    if on_behalf:
+        background.add_task(
+            notify, str(requester.id), "ticket_created", f"{current_user.name} raised ticket {ticket['number']} for you",
+            f'"{title[:180]}". You can follow it and reply on the Tickets page.', _link(ticket["ticket_id"]), False,
+        )
+    return _detail(db, ticket["ticket_id"], current_user)
 
 
 @router.get("/consults", dependencies=[Depends(require_roles(*STAFF_ROLES))])

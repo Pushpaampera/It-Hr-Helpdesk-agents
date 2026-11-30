@@ -176,3 +176,33 @@ def test_everyday_giving_up_is_not_a_crisis(message):
     from app.agents import hr_confidential
     match = hr_confidential.detect(message)
     assert not (match and match.crisis)
+
+
+# ---------- asking for access, in everyday wording (2026-11-30) ----------
+# "I need write access to Jira for my project" was answered from IT guides instead of becoming an
+# access request: only "need access" with nothing in between was recognised.
+
+@pytest.mark.parametrize("message,system,level", [
+    ("I need write access to Jira for my project", "Jira", "write"),
+    ("I need access to Jira", "Jira", "read"),
+    ("Can I get admin access to AWS?", "AWS", "admin"),
+    ("I would like access to Zendesk", "Zendesk", "read"),
+    ("I'd like read access to Power BI", "Power BI", "read"),
+])
+def test_asking_for_access_becomes_an_access_request(message, system, level):
+    from app.agents.action import _mock_tool_call
+    from app.agents.supervisor import _mock_route
+    assert _mock_route(message)["needs_action"] is True
+    call = _mock_tool_call(message)
+    assert call["name"] == "request_access"
+    assert (call["arguments"]["system"], call["arguments"]["access_level"]) == (system, level)
+
+
+@pytest.mark.parametrize("message", [
+    "How do I get access to Jira?",
+    "What access does a new starter get?",
+    "My laptop won't connect to the VPN, error 619",
+])
+def test_questions_about_access_stay_questions(message):
+    from app.agents.supervisor import _mock_route
+    assert _mock_route(message)["needs_action"] is False

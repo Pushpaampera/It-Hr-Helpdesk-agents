@@ -1,5 +1,31 @@
 # 06 — Decision Log
 
+### 2026-11-30 — Tickets can be raised directly, without the AI
+**Decision** (CEO presentation feedback: "without the AI assistant we can't raise a ticket to HR /
+IT"): this reverses "tickets are raised only through the assistant" (2026-11-27). A short form
+raises a ticket straight to IT or HR; the assistant stays the suggested quicker route, not the only
+one. Choices made by Claude:
+- one form, not a service catalog: team + a fixed topic list + subject + description + files
+- employees can't pick **urgent** (it's the 4-hour deadline and easy to over-use); staff can
+- staff raise tickets for others only in their own team's area (admins any), for walk-ups / calls
+- the same creation code as the AI path, so routing, deadlines, follow-up and audit can't differ
+- no new table or migration: the form's topic and who filled it in live in `tickets.context`
+
+### 2026-11-30 — Stuck tickets: remind repeatedly, escalate only when it's really needed
+**Decision** (operator: "after overdue, push back repeatedly until they follow up, extend or solve
+it, pop up a notification, escalate when heavily needed"; the rest on Claude's recommendations):
+- the person working the ticket gets the repeats (bell + pop-ups; only the first overdue one is
+  emailed, so inboxes don't fill up); the admins only after 3 reminders in a row are ignored
+- any staff action (reply, note, status, taking it, extension) restarts the wait; an extension or
+  priority change gives a new deadline and the reminders start over
+- the employee is told when it's escalated (bell), so they know it's being chased
+- every hour counts (nights / weekends too), like the deadlines themselves
+- no automatic reassignment: teams are small, admins decide who takes over
+- tickets already overdue at switch-on (and after `reset-demo`) stay quiet, so day one isn't a
+  flood of alerts about old demo tickets
+- a background task inside the API process (no new service, no cron: CLAUDE.md is local-only),
+  with a PostgreSQL lock so several copies later can't double up
+
 ### 2026-11-29 — Audit Log shows what people did, not routine sign-ins
 **Decision** (operator: "don't add who signs in and logs out, that's common; make it clean and
 professional like the recruitment tool"): routine sign-ins, sign-outs and failed sign-ins stay

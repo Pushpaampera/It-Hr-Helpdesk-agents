@@ -1,5 +1,84 @@
 # 07 — Changelog
 
+### 2026-11-30 — "Raise a ticket" form: tickets without the AI assistant
+- **Why** (CEO presentation feedback): a ticket could only be raised through the AI chat. People
+  wanted to raise one straight to IT / HR, the traditional way, with no AI (and no AI cost).
+- **What**: a **Raise a ticket** button on the Tickets page (and "Raise a ticket yourself" in the
+  assistant's side panel) opens a form: team (IT support / HR), topic, subject, what's happening,
+  priority (low / medium / high; staff can also pick urgent) and up to 5 files.
+  - Same path as an AI ticket (`insert_ticket` in `agents/ticketing.py`, now shared): number, the
+    team member with the fewest open tickets, the deadline, follow-up reminders, notifications and
+    audit entry ("Raised with the form, without the AI assistant").
+  - What the person wrote is the first line of the ticket's history, with the files attached; staff
+    see "How it was raised" instead of "What the AI already tried".
+  - **Staff can raise a ticket for someone** who phoned or came to the desk (IT support: IT
+    tickets, HR: HR tickets, admins: either). That person gets a bell and sees it in their list.
+  - Limits: subject 3–120 characters (quotes turned into apostrophes, since the subject is shown in
+    quotes everywhere), description up to 4000, 10 form tickets per person per hour.
+  - Auto-assignment now skips the person who raised the ticket (IT support raising their own IT
+    ticket goes to a colleague), for AI tickets too.
+- **Files**: new `backend/tests/test_raise_ticket.py` (24 tests); edited
+  `backend/app/agents/ticketing.py` (`FORM_TOPICS`, `insert_ticket`, `pick_assignee`),
+  `backend/app/routers/tickets.py` (`POST /api/tickets`, `GET /api/tickets/requesters`),
+  `backend/app/audit_text.py` (Audit Log "where": "Tickets page, Raise a ticket form"),
+  `frontend/src/pages/dashboard/Tickets.tsx` (`RaiseTicketPanel`, `?new=1`),
+  `frontend/src/components/chat/RoleSidePanel.tsx`, `frontend/src/api/types.ts`.
+- **Checked**: full backend suite 540 passed; tsc and a Vite build clean; a live raise on the
+  running server (then removed). Not checked in a browser. No migration.
+
+### 2026-11-30 — Automatic follow-up for stuck tickets (reminders, repeats, escalation)
+- **Why** (operator): an overdue ticket nobody touched just sat there, only visible in the
+  Overdue filter and Reports. Wanted repeated reminders with a pop-up until someone follows up,
+  extends or solves it, and the admins told when it is really needed. Request Hub didn't have this
+  either (it only tracks overdue).
+- **How it works** (`app/sla_watch.py`, a check every `SLA_WATCH_INTERVAL_MINUTES`, default 5):
+  - **halfway reminder** (once per deadline) to the person working it, if no staff member has
+    touched the ticket for half the priority's time. Bell + pop-up.
+  - **overdue reminders**: the first at the deadline (bell, pop-up, email), then every 1 h (urgent),
+    2 h (high), 4 h (medium) or 12 h (low), counted from the last reminder or the last staff action,
+    until it is resolved / closed, waiting on the employee, or given a new deadline.
+  - **escalation** after 3 reminders in a row with no staff action: every admin (bell, pop-up,
+    email) and the employee ("We've flagged it for attention"). Once per ignored run.
+  - nobody assigned or assignee deactivated → the reminders go to the whole team (else admins)
+  - each reminder is a line on the ticket's history ("HelpDesk sent an overdue reminder", staff
+    only; the escalation is visible to the employee) and the escalation is in the Audit Log
+  - tickets already overdue when it arrived (and after `reset-demo`) stay quiet for that deadline
+  - several app copies can't double up (PostgreSQL advisory lock); a restart loses nothing
+- **In-page pop-up** (`frontend/src/notifications/FollowUpToast.tsx`, from the bell): these
+  reminders also pop up while you're looking at HelpDesk (desktop pop-ups only cover other tabs /
+  apps), with "Open ticket" and "Later". No animation, no focus stealing.
+- **Files**: new `backend/migrations/0024_ticket_sla_alerts.sql`, `backend/app/sla_watch.py`,
+  `backend/tests/test_sla_watch.py`, `frontend/src/notifications/FollowUpToast.tsx`; edited
+  `backend/app/main.py` (lifespan starts / stops the check), `backend/app/config.py`, `.env.example`
+  (`SLA_WATCH_ENABLED`, `SLA_WATCH_INTERVAL_MINUTES`), `backend/app/audit_text.py`,
+  `backend/app/seed/generators/demo_data.py`, `backend/tests/conftest.py`,
+  `frontend/src/components/NotificationBell.tsx`, `frontend/src/pages/dashboard/Tickets.tsx`.
+- **Migration 0024** applied after a backup (`backups/db-20261130-131018.dump`); 7 tickets
+  already overdue were marked quiet.
+- **Checked**: `test_sla_watch.py` 19 passed (rules with a fixed clock; database side on throwaway
+  tickets: halfway once, repeats, escalation once + audit, a reply restarts the wait, an extension
+  stops it, finished / waiting skipped, quiet for old overdue, unassigned → team, lock). 198 passed
+  with the ticket, audit, reports, track, paging, manager and health tests. `tsc` clean; backend
+  loads. Read-only preview on the demo data: nothing fires now. Not checked in a browser (no
+  browser tool in this session). Running pytest reset the demo data (conftest), after the backup.
+
+### 2026-11-30 — "I need write access to Jira" is now an access request (it was answered as a question)
+- **Problem** (operator, testing): "I need write access to Jira for my project" (also the employee's
+  starter button) got IT guide answers (hardware keys, guest Wi-Fi) instead of an access request
+  to the manager. In mock mode a request was recognised only as "need access" with nothing in
+  between; "need *write* access", "would like access" and "can I get admin access" were missed.
+- **Fix**:
+  - `agents/supervisor.py`: new `ACCESS_REQUEST` pattern for these wordings, with or without a
+    level (read / write / admin…); questions starting with how / what / why… stay questions
+  - `agents/action.py`: the system name is also read when the message ends with "?" or "!"
+    ("Can I get admin access to AWS?" lost "AWS")
+- **Tests**: `test_understanding.py` +8 (5 wordings become requests with the right system and
+  level; 3 questions stay questions). 84 passed with `test_paused_chats.py` and
+  `test_manager_role.py`; demo chats unchanged.
+- **Checked in the app**: a throwaway employee reporting to Maya typed the operator's exact
+  message: "Waiting for Maya Manager's approval to access Jira"; a pending write request to Maya
+  was created. Removed afterwards (user, request, chat, Maya's notification).
+
 ### 2026-11-29 — Audit Log redesigned (like the recruitment tool), without routine sign-ins
 - **Why**: operator didn't like the presentation; shared the recruitment tool's audit screen as the
   model: simple, logical, easy for an admin; leave out who signed in / out.

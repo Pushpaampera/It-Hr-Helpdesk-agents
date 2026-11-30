@@ -16,7 +16,13 @@ below are kept as written; `docs/07_CHANGELOG.md` has the later changes.
   (`python-jose`, HS256, `JWT_SECRET`/`JWT_EXPIRE_MINUTES` from config).
 - `app/deps.py` — `get_current_user` (decodes bearer JWT, loads `User`), `require_roles(*roles)`
   factory for server-side role enforcement on routers.
-- `app/main.py` — FastAPI app, CORS restricted to `FRONTEND_ORIGIN`, `/api/health`.
+- `app/main.py` — FastAPI app, CORS restricted to `FRONTEND_ORIGIN`, `/api/health`. Its
+  `lifespan` starts the ticket follow-up check (`app/sla_watch.py`) unless `SLA_WATCH_ENABLED` is false.
+- `app/sla_watch.py` — automatic ticket follow-up (2026-11-30): every
+  `SLA_WATCH_INTERVAL_MINUTES` a halfway reminder, repeated overdue reminders (`REPEAT_HOURS`
+  per priority) until staff act, and the admins told after `ESCALATE_AFTER` ignored reminders.
+  Rules in the pure `decide(ticket, now)`; `run_once(now, ticket_ids)` saves to
+  `ticket_sla_alerts` + ticket history and then notifies; one copy at a time (advisory lock).
 - `app/cli.py` — Poetry script entry points (`migrate`, `seed`, `simulate-feedback`, `search`,
   `eval`, `dev`). `migrate` applies `backend/migrations/*.sql` in order inside a transaction per
   file, with an automatic HNSW→ivfflat fallback if the server's pgvector lacks HNSW support.
@@ -192,6 +198,8 @@ enforced via `app/deps.py::ensure_self_or_roles`.
 | POST | `/api/auth/forgot-password/it-help` | anyone (no sign-in) | `{email}` | `{message}`: always the same; for an active account with no such ticket open, a high-priority IT ticket (`helpdesk_password`) and a bell + email to the person. 429 after 2 per email in 15 min |
 | POST | `/api/approvals/{id}/undo` | the approver or admin, within 5 s of deciding | — | approval back to pending |
 | POST | `/api/hr/leave-requests/{id}/undo` | hr/admin, within the undo window | — | leave request back to pending |
+| POST | `/api/tickets` | anyone signed in | multipart: `team` (IT/HR), `topic` (from `FORM_TOPICS`), `subject` (3–120), `description` (≤4000), `priority` (low/medium/high; staff also urgent), optional `for_user_id` (staff: their team's area; admin: any), optional `files` (≤5) | 201, the new ticket `{ticket, events, …}`. "Raise a ticket" without the AI: same routing, deadline, follow-up and audit as an AI ticket; 10 per person per hour |
+| GET | `/api/tickets/requesters` | it_support/hr/admin | `?q=` (2+ letters) | up to 8 active people `{id, name, department, title}`, to raise a ticket for |
 | GET | `/api/tickets/staff` | it_support/hr/admin | — | staff people a ticket can be assigned to |
 | GET | `/api/tickets/consults` | it_support/hr/admin (admin sees all) | — | questions asked to an admin about tickets |
 | POST | `/api/tickets/{id}/claim` | the owning team, or admin | — | "Take it": assign to me + in progress |

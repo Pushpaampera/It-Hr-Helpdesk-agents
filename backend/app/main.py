@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import time
 
 from fastapi import FastAPI, Request
@@ -40,9 +42,23 @@ PRODUCTION = is_production(settings)
 if PRODUCTION and (problem := production_setting_problem(settings)):
     raise RuntimeError(f"Not starting in production: {problem}")
 
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Background work that runs while the server is up: the ticket follow-up check
+    (app/sla_watch.py), unless SLA_WATCH_ENABLED is false."""
+    from app import sla_watch
+
+    task = asyncio.create_task(sla_watch.watch_forever()) if settings.SLA_WATCH_ENABLED else None
+    yield
+    if task:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 # In production the interactive API docs are switched off: they map every endpoint for anyone.
 app = FastAPI(
-    title="Ampera Helpdesk API", version="0.1.0",
+    title="Ampera Helpdesk API", version="0.1.0", lifespan=lifespan,
     docs_url=None if PRODUCTION else "/docs",
     redoc_url=None if PRODUCTION else "/redoc",
     openapi_url=None if PRODUCTION else "/openapi.json",

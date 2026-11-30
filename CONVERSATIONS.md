@@ -11,6 +11,85 @@ Each entry: date · what was asked · what was done · decisions · open questio
 
 ---
 
+## 2026-11-30 (latest): "Raise a ticket" form after the CEO presentation
+- **Asked**: the presentation was given. Feedback: without the AI assistant you can't raise a
+  ticket to HR / IT. Is a direct way possible? Then: "yes build it".
+- **Also answered** (no code): how a ticket solved offline is marked resolved, and what the
+  Audit Log records (who, what, when, area, target, details, IP for sign-ins; never message text).
+- **Done**: a "Raise a ticket" form on the Tickets page (team, topic, subject, description,
+  priority, files). Staff can raise one for an employee who phoned or walked up. It uses the same
+  code as the AI, so routing, deadline, reminders, escalation and audit are identical. Employees
+  can't choose urgent. Details: `docs/07_CHANGELOG.md`, `docs/06_DECISIONS.md`.
+- **Checked**: 24 new tests; full suite 540 passed (backup first: `backups/db-20261130-163222.dump`;
+  the suite reset the demo data at the end, as always). tsc and Vite build clean. One live raise on
+  the running server, then removed (with its 2 audit rows). Not checked in a browser.
+- **Open**: operator to try it and commit.
+
+## 2026-11-30: Automatic follow-up for stuck tickets
+- **Asked**: does anything push a ticket nobody touches, like Request Hub? No: overdue was only
+  shown (Tickets filter, Reports), and Request Hub doesn't push either. Operator: plan it
+  carefully, then: "after overdue, notify them repeatedly with a pop-up until they follow up,
+  extend or solve it; escalate when it's really needed; rest on your recommendations".
+- **Done**: built as planned. Halfway reminder, then repeated overdue reminders (1 / 2 / 4 / 12 h
+  by priority) until a staff member acts. Admins are told after 3 ignored reminders, and the
+  employee hears it's flagged. Reminders also pop up inside HelpDesk. No auto-reassign. Every hour
+  counts. Tickets already overdue stay quiet. Details: `docs/07_CHANGELOG.md`, `docs/06_DECISIONS.md`.
+- **Checked**: 19 new tests, 198 with the related tests, tsc clean. Not checked in a browser.
+  Migration 0024 applied after a backup (`backups/db-20261130-131018.dump`).
+- **Note**: running pytest directly reset the demo data at the end (the suite always does; `make
+  test` asks first, a direct run doesn't). It was taken after the backup.
+- **Open**: operator to try it and commit. Also on 2026-11-30: deck slides 2, 3, 9 and 12 were
+  redesigned on request (same artifact).
+
+## 2026-11-30: Feedback "manual, no-AI ticket passing" and comparison with Request Hub
+- **Asked**: how to answer feedback that IT teams want queries passed around manually with no AI,
+  for cost reasons (like ServiceNow, Monday, Asana, where AI is an add-on). Then: is it costly,
+  and is Helpdesk better than Request Hub?
+- **Answered** (no code changed):
+  - Cost: the only paid part is the LLM calls (Groq / Gemini) that write the answers. Search
+    (local embeddings, pgvector) and the rest of the stack are free. There are no per-agent
+    licences like Zoho / Jira have.
+  - Claude first compared Helpdesk with Request Hub from memory and said Request Hub was ahead on
+    forms, approvals and groups. The operator corrected this. After reading this log, nearly all
+    of Request Hub is in Helpdesk. Service catalog / forms, group queues and approvals step 2 were
+    left out on purpose. Helpdesk does Request Hub's workflow plus AI self-service.
+  - The one gap the feedback exposes: tickets can only be raised through the AI chat, a choice
+    made on 2026-11-27. If the AI is down, nobody can raise a ticket.
+- **Open**: whether to add a simple manual "Raise a ticket" form as a fallback (operator decides).
+
+## 2026-11-30 (later): New CEO presentation
+- **Asked**: a new, clean, impressive deck for the CEO (no live demo). Cover the unique features,
+  why it beats paying for Zoho / Jira, cost, scale, future use, and end by highlighting the
+  features. The operator rejected the "problem" slide and a closing "what's needed / the ask" slide,
+  and asked Claude to design it its own way.
+- **Done**: a 12-slide private Claude artifact in Ampera colours, with speaker notes on every slide:
+  https://claude.ai/artifact/61VJrbBr8EX41onrfYAtKP (not in the repo). The 28 Nov
+  feature deck is untouched.
+- **Numbers used** (all stated as estimates on the slides):
+  - about $0.003 per AI question, from Groq and Gemini list prices (Nov 2026), rounded up
+  - example: 300 employees at 20 questions a month = about $18 a month, against Zoho / Jira seat
+    prices for 10 staff
+  - seat prices: Zoho $14–$40 (annual), Jira $21.50–$55.28 (monthly), from third-party pricing
+    guides
+  - the app runs in mock mode, so the stored costs are demo data, not real spend
+- **Not measured**: how many people can use it at once. The scale slide says capacity depends
+  on the server and AI plan, and the speaker notes promise a load test before rollout.
+- **Open**: confirm vendor prices on the vendors' own sites; decide whether to run a load test;
+  share the deck from its Share menu (it's private).
+
+## 2026-11-30: PM docs, demo guide, and a Jira access bug
+- **Docs for the PM** (Claude Docs):
+  - "Feature Mapping & Comparison", 2 pages with a TL;DR; the policy updates row was added on
+    request
+  - "PM Demo Walkthrough": 5 acts, 21 steps, setup, Q&A and recoveries
+- **Docker?** Not now: CLAUDE.md says local only. Revisit when hosting is decided.
+- **Bug** (operator testing): "I need write access to Jira for my project" was answered from IT
+  guides instead of going to the manager. Fixed so access requests are recognised with a level
+  in between; tests added; checked end to end in the app. The demo guide's step 5 uses
+  "I need access to Jira" (both work now).
+- **Explained, not changed**: "what is my payroll of nov month" is answered as a question
+  ("payroll" isn't a payslip request; only Aug–Oct payslips exist in the demo).
+
 ## 2026-11-29: Demo data reset
 - **Asked**: reset the demo data. Done with `make reset-demo`, after a backup
   (`backups/db-20261129-133106.dump`).
@@ -395,14 +474,15 @@ form-driven.
 | Attachments on tickets | Done 2026-11-27, committed in `078fd9e` | Tickets page, `routers/tickets.py`, `app/ticket_files.py` |
 | SLA deadlines + extensions | Done 2026-11-27, committed in `078fd9e` | Tickets page, `routers/tickets.py`, `routers/reports.py` |
 | Page-by-page lists | Done 2026-11-27, committed in `078fd9e` | Tickets page, Audit Log, `components/ui/Pager.tsx` |
-| CC on tickets (followers) | Done 2026-11-27 (not committed) | Tickets page, `routers/tickets.py` |
-| Better approvals, step 1 (resubmit + "Waiting for me") | Done 2026-11-27 (not committed) | My requests page, Approvals, `routers/approvals.py` |
+| CC on tickets (followers) | Done 2026-11-27, committed in `82e0176` | Tickets page, `routers/tickets.py` |
+| Better approvals, step 1 (resubmit + "Waiting for me") | Done 2026-11-27, committed in `82e0176` | My requests page, Approvals, `routers/approvals.py` |
 | Better approvals, step 2 (choose approver, several approvers, "wrong approver") | Later, if needed | — |
 | Notifications page, Ctrl+K, Support department | Not needed (Claude's view, 2026-11-27) | — |
 | Email via Microsoft 365 | Needed before company use (needs a mailbox from IT) | `notify.py` / `.env` |
 | Team queues / group assignment | Not needed (operator, 2026-11-27: teams are small) | — |
-| Profile page (details, change password, email setting) | Done 2026-11-28 (not committed) | My profile, `/app/profile`, `routers/profile.py` |
-| Request tracking (status steps + timeline) | Done 2026-11-28 (not committed) | My requests page, `routers/track.py` |
+| Profile page (details, change password, email setting) | Done 2026-11-28, committed in `bc5b864` | My profile, `/app/profile`, `routers/profile.py` |
+| Request tracking (status steps + timeline) | Done 2026-11-28, committed in `bc5b864` | My requests page, `routers/track.py` |
+| Audit log screen (cards, filters, event table, Before / After panel, CSV) | Done 2026-11-29, committed in `bc5b864` | Audit Log page, `routers/admin.py` |
 | Service catalog, cost estimates, deployment pipeline, connect to Request Hub | Not planned (see 2026-11-25 evening) | — |
 
 ---

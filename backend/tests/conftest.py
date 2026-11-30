@@ -9,12 +9,14 @@ from app.config import get_settings
 @pytest.fixture(autouse=True, scope="session")
 def _no_real_email_or_llm():
     settings = get_settings()
-    smtp_host, mock_mode = settings.SMTP_HOST, settings.LLM_MOCK_MODE
+    smtp_host, mock_mode, sla_watch = settings.SMTP_HOST, settings.LLM_MOCK_MODE, settings.SLA_WATCH_ENABLED
     settings.SMTP_HOST = ""
     settings.LLM_MOCK_MODE = True
+    settings.SLA_WATCH_ENABLED = False  # tests call app/sla_watch.run_once themselves, on their own tickets
     yield
     settings.SMTP_HOST = smtp_host
     settings.LLM_MOCK_MODE = mock_mode
+    settings.SLA_WATCH_ENABLED = sla_watch
 
 
 @pytest.fixture(autouse=True, scope="session")

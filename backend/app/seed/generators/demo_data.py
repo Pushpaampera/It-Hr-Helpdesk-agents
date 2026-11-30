@@ -42,7 +42,7 @@ CAST = {
 # Everything that belongs to people or activity; all of it is rebuilt below.
 ACTIVITY_TABLES = [
     "sign_in_codes", "password_help_requests", "leave_drafts", "bandit_rewards", "bandit_decisions", "feedback", "agent_events", "messages", "ticket_consults",
-    "ticket_attachments", "ticket_cc", "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
+    "ticket_attachments", "ticket_cc", "ticket_sla_alerts", "ticket_events", "tickets", "access_requests", "approvals", "agent_runs", "conversations",
     "leave_requests", "hr_case_messages", "hr_cases", "notifications", "audit_log", "payslips", "leave_balances",
     "login_attempts",  # so nobody stays locked out of sign-in after a reset
     "checkpoint_writes", "checkpoint_blobs", "checkpoints",  # saved places of paused chats (not checkpoint_migrations)
@@ -479,6 +479,12 @@ def reset_demo() -> dict:
             )
 
         _hr_case(conn, people, now)
+
+        # Demo tickets that are already overdue don't set off the automatic follow-up reminders
+        # (app/sla_watch.py) the moment the demo is reset; newer ones are followed up as usual.
+        from app.sla_watch import mark_overdue_as_seen
+
+        mark_overdue_as_seen(conn)
 
     return {"people": len(people), "removed_users": removed, **counts}
 

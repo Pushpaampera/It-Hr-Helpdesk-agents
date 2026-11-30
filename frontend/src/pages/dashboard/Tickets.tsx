@@ -10,6 +10,10 @@
  * what fixed it. Admins answer those questions. `?ticket=<id>` opens a ticket directly (links in
  * notifications use it).
  *
+ * Raise a ticket: anyone can raise an IT or HR ticket themselves with a short form, without the AI
+ * assistant (`?new=1` opens it). Staff can also raise one for an employee who phoned or came to the
+ * desk. Same routing, deadline and follow-up as a ticket the AI raises (POST /api/tickets).
+ *
  * Files: whoever can write a message can attach up to 5 files to it (pictures, PDF, Word, Excel,
  * text; 10 MB each; the server checks them again). Pictures show as small previews, other files as
  * a card with Download. The person who added a file, or an admin, can remove it. */
@@ -40,13 +44,13 @@ const STAFF_ROLES: Role[] = ["it_support", "hr", "admin"];
 // What each role's ticket list contains (the backend filters it the same way).
 const TICKET_COPY: Record<Role, { subtitle: string; banner: string }> = {
   employee: {
-    subtitle: "Tickets raised on your behalf.",
-    banner: "When the AI assistant can't fix something, it raises a ticket and a person from IT or HR takes over. If they ask you a question, answer it here. If a fix didn't work, reply and the ticket reopens.",
+    subtitle: "Your IT and HR tickets.",
+    banner: "Raise a ticket yourself with \"Raise a ticket\", or ask the AI assistant, which raises one for you when it can't fix something. Either way a person from IT or HR takes over. If they ask you a question, answer it here. If a fix didn't work, reply and the ticket reopens.",
   },
   // A manager sees only their own tickets, like an employee (never their team's).
   manager: {
-    subtitle: "Tickets raised on your behalf.",
-    banner: "When the AI assistant can't fix something, it raises a ticket and a person from IT or HR takes over. If they ask you a question, answer it here. If a fix didn't work, reply and the ticket reopens.",
+    subtitle: "Your IT and HR tickets.",
+    banner: "Raise a ticket yourself with \"Raise a ticket\", or ask the AI assistant, which raises one for you when it can't fix something. Either way a person from IT or HR takes over. If they ask you a question, answer it here. If a fix didn't work, reply and the ticket reopens.",
   },
   it_support: {
     subtitle: "IT problems the AI couldn't solve.",
@@ -79,6 +83,19 @@ const SCOPES: { key: string; label: string; roles: Role[] }[] = [
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const FILE_TYPES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".docx", ".xlsx", ".txt", ".log", ".csv"];
+
+// "Raise a ticket": the same topics and limits as the server (backend/app/agents/ticketing.py
+// FORM_TOPICS, routers/tickets.py raise_ticket).
+const FORM_TOPICS: Record<"IT" | "HR", string[]> = {
+  IT: ["Laptop or hardware", "Software or apps", "Network or Wi-Fi", "Email or accounts", "Access or permissions", "Something else"],
+  HR: ["Leave", "Pay or payslips", "Benefits", "Policies", "Letters or documents", "Something else"],
+};
+const SUBJECT_MAX = 120;
+const DESCRIPTION_MAX = 4000;
+// How soon each priority is due (agents/ticketing.py SLA_HOURS).
+const PRIORITY_HINT: Record<string, string> = {
+  low: "due within 3 days", medium: "due within 1 day", high: "due within 8 hours", urgent: "due within 4 hours",
+};
 
 const nice = (s: string) => s.replace(/_/g, " ");
 const fileSize = (bytes: number) =>
@@ -139,11 +156,20 @@ export default function Tickets() {
   const [scope, setScope] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const selectedId = params.get("ticket");
+  const raising = !selectedId && params.get("new") === "1";
 
   function select(id: string | null) {
     const next = new URLSearchParams(params);
+    next.delete("new");
     if (id) next.set("ticket", id);
     else next.delete("ticket");
+    setParams(next, { replace: true });
+  }
+
+  function openForm() {
+    const next = new URLSearchParams(params);
+    next.delete("ticket");
+    next.set("new", "1");
     setParams(next, { replace: true });
   }
 
@@ -173,12 +199,19 @@ export default function Tickets() {
   const tickets = list.items;
   const copy = TICKET_COPY[role];
   // With a ticket open, the list keeps only the columns needed to pick the next one.
-  const compact = !!selectedId;
+  const compact = !!selectedId || raising;
 
   return (
     <PageTransition routeKey="tickets">
     <div>
-      <DashboardHeader title="Tickets" subtitle={copy.subtitle} />
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)", flexWrap: "wrap" }}>
+        <DashboardHeader title="Tickets" subtitle={copy.subtitle} />
+        {!raising && (
+          <Button onClick={openForm} style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Plus size={18} aria-hidden="true" /> Raise a ticket
+          </Button>
+        )}
+      </div>
       <InfoBanner id={`tickets-${role}`}>{copy.banner}</InfoBanner>
 
       {SCOPES.filter((s) => s.roles.includes(role)).length > 1 && (
@@ -195,7 +228,7 @@ export default function Tickets() {
         ))}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: selectedId ? "repeat(auto-fit, minmax(min(380px, 100%), 1fr))" : "1fr", gap: "var(--space-5)", alignItems: "start" }}>
+      <div style={{ display: "grid", gridTemplateColumns: selectedId || raising ? "repeat(auto-fit, minmax(min(380px, 100%), 1fr))" : "1fr", gap: "var(--space-5)", alignItems: "start" }}>
         <Panel style={{ padding: 0, overflowX: "auto" }}>
           {tickets.length === 0 ? (
             <p style={{ fontSize: "0.8125rem", padding: "var(--space-5)" }}>No tickets match this filter.</p>
@@ -260,6 +293,9 @@ export default function Tickets() {
         {selectedId && (
           <TicketDetailPanel key={selectedId} ticketId={selectedId} onClose={() => select(null)} onUpdated={load} />
         )}
+        {raising && (
+          <RaiseTicketPanel onClose={() => select(null)} onRaised={(id) => { setPage(1); load(); select(id); }} />
+        )}
       </div>
     </div>
     </PageTransition>
@@ -299,6 +335,189 @@ const fieldStyle: React.CSSProperties = {
 const labelStyle: React.CSSProperties = { fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 600 };
 const sectionTitle: React.CSSProperties = { fontSize: "0.8125rem", textTransform: "uppercase", color: "var(--text-muted)", margin: "var(--space-5) 0 var(--space-3)" };
 const box: React.CSSProperties = { padding: "var(--space-3)", borderRadius: "var(--radius-md)", background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", fontSize: "0.8125rem" };
+
+/** "Raise a ticket": IT or HR, a topic, a subject, what's happening, how urgent, and optional files.
+ * Staff can raise it for someone else (IT support: IT tickets, HR: HR tickets, admins: either).
+ * The server checks everything again and saves the ticket and its files together. */
+function RaiseTicketPanel({ onClose, onRaised }: { onClose: () => void; onRaised: (ticketId: string) => void }) {
+  const user = useAuthStore((s) => s.user);
+  const role: Role = user?.role ?? "employee";
+  const isStaff = STAFF_ROLES.includes(role);
+  const [team, setTeam] = useState<"IT" | "HR">(role === "hr" ? "HR" : "IT");
+  const [topic, setTopic] = useState("");
+  const [subject, setSubject] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState("medium");
+  const [files, setFiles] = useState<File[]>([]);
+  const [forPerson, setForPerson] = useState<FollowerCandidate | null>(null);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<FollowerCandidate[]>([]);
+  const [searched, setSearched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const subjectRef = useRef<HTMLInputElement>(null);
+
+  // Who may raise a ticket for someone else (the server checks the same).
+  const mayRaiseForOthers = role === "admin" || (role === "it_support" && team === "IT") || (role === "hr" && team === "HR");
+  const priorities = isStaff ? PRIORITIES : PRIORITIES.filter((p) => p !== "urgent");
+
+  useEffect(() => { subjectRef.current?.focus(); }, []);
+
+  // Switching team: the topic list changes, and someone else's ticket may no longer be allowed.
+  useEffect(() => {
+    setTopic("");
+    if (!mayRaiseForOthers) { setForPerson(null); setQuery(""); }
+  }, [team]);
+
+  useEffect(() => {
+    const term = query.trim();
+    if (!mayRaiseForOthers || forPerson || term.length < 2) {
+      setMatches([]);
+      setSearched(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      apiGet<FollowerCandidate[]>(`/tickets/requesters?q=${encodeURIComponent(term)}`)
+        .then((found) => { setMatches(found); setSearched(true); })
+        .catch(() => { setMatches([]); setSearched(true); });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query, mayRaiseForOthers, forPerson]);
+
+  const ready = !!topic && subject.trim().length >= 3 && !!description.trim();
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!ready || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const fields: Record<string, string> = { team, topic, subject, description, priority };
+      if (forPerson) fields.for_user_id = forPerson.id;
+      const detail = await apiUploadFiles<TicketDetail>("/tickets", files, fields);
+      onRaised(detail.ticket.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That didn't work. Please try again.");
+      setSaving(false);
+    }
+  }
+
+  const teamButton = (value: "IT" | "HR", label: string) => (
+    <button
+      type="button"
+      onClick={() => setTeam(value)}
+      aria-pressed={team === value}
+      style={{
+        flex: 1, minHeight: 44, borderRadius: "var(--radius-sm)", fontFamily: "var(--font-body)", fontSize: "0.875rem", fontWeight: 600,
+        border: `2px solid ${team === value ? "var(--accent-primary)" : "var(--border-strong)"}`,
+        background: team === value ? "var(--accent-primary)" : "var(--bg-elevated)",
+        color: team === value ? "var(--text-on-accent)" : "var(--text-primary)", cursor: "pointer",
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <Panel
+      aria-label="Raise a ticket"
+      style={{ padding: "var(--space-5)", position: "sticky", top: "var(--space-4)", maxHeight: "calc(100vh - 2 * var(--space-4))", overflowY: "auto" }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "var(--space-3)" }}>
+        <div>
+          <h2 style={{ fontSize: "1.0625rem" }}>Raise a ticket</h2>
+          <p style={{ fontSize: "0.8125rem", color: "var(--text-muted)", marginTop: 2 }}>
+            Goes straight to a person in IT or HR. No AI involved.
+          </p>
+        </div>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
+      </div>
+
+      <form onSubmit={submit} style={{ display: "grid", gap: "var(--space-4)", marginTop: "var(--space-4)" }}>
+        <div role="group" aria-label="Which team">
+          <span style={labelStyle}>Which team?</span>
+          <div style={{ display: "flex", gap: "var(--space-2)", marginTop: 4 }}>
+            {teamButton("IT", "IT support")}
+            {teamButton("HR", "HR")}
+          </div>
+        </div>
+
+        <label style={labelStyle}>
+          What is it about?
+          <select value={topic} onChange={(e) => setTopic(e.target.value)} style={fieldStyle} required>
+            <option value="" disabled>Choose a topic</option>
+            {FORM_TOPICS[team].map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+
+        <label style={labelStyle}>
+          Subject
+          <input ref={subjectRef} value={subject} maxLength={SUBJECT_MAX} onChange={(e) => setSubject(e.target.value)} style={fieldStyle}
+            placeholder={team === "IT" ? "e.g. Laptop won't charge" : "e.g. Payslip for October is missing"} required />
+        </label>
+
+        <label style={labelStyle}>
+          What's happening?
+          <textarea rows={5} value={description} maxLength={DESCRIPTION_MAX} onChange={(e) => setDescription(e.target.value)} style={fieldStyle}
+            placeholder="What you see, since when, and anything you already tried." required />
+        </label>
+
+        <label style={labelStyle}>
+          How urgent is it?
+          <select value={priority} onChange={(e) => setPriority(e.target.value)} style={{ ...fieldStyle, textTransform: "capitalize" }}>
+            {priorities.map((p) => <option key={p} value={p}>{p} ({PRIORITY_HINT[p]})</option>)}
+          </select>
+        </label>
+
+        {mayRaiseForOthers && (
+          <div style={{ display: "grid", gap: "var(--space-2)" }}>
+            {forPerson ? (
+              <div style={{ ...box, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-2)" }}>
+                <span>For <strong>{forPerson.name}</strong> <span style={{ color: "var(--text-muted)" }}>· {forPerson.department}</span></span>
+                <Button variant="ghost" onClick={() => { setForPerson(null); setQuery(""); }} style={iconButton}>For myself instead</Button>
+              </div>
+            ) : (
+              <>
+                <label style={labelStyle}>
+                  Raising it for someone else? (optional, type their name)
+                  <input value={query} onChange={(e) => setQuery(e.target.value)} style={fieldStyle} placeholder="Leave empty if it's for you" autoComplete="off" />
+                </label>
+                <p aria-live="polite" style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                  {searched && (matches.length === 0 ? "Nobody found with that name." : `${matches.length} ${matches.length === 1 ? "person" : "people"} found.`)}
+                </p>
+                {matches.length > 0 && (
+                  <ul aria-label="People found" style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-1)" }}>
+                    {matches.map((m) => (
+                      <li key={m.id}>
+                        <Button variant="ghost" onClick={() => { setForPerson(m); setMatches([]); }} style={{ ...iconButton, width: "100%", justifyContent: "flex-start" }}>
+                          {m.name}
+                          <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>· {m.department}{m.title ? `, ${m.title}` : ""}</span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        <FilePicker files={files} onChange={setFiles} disabled={saving} />
+
+        {error && <p role="alert" style={{ margin: 0, fontSize: "0.8125rem", color: "var(--danger)" }}>{error}</p>}
+        <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+          <Button type="submit" disabled={!ready || saving}>{saving ? "Raising..." : forPerson ? `Raise ticket for ${forPerson.name.split(" ")[0]}` : "Raise ticket"}</Button>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+        </div>
+        <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+          {forPerson ? `${forPerson.name.split(" ")[0]} will be told, and can follow and reply on it.` : "You'll be told in the bell when someone replies."}{" "}
+          Quicker fix?{" "}
+          <Link to="/app/assistant" style={{ color: "var(--accent-primary)", fontWeight: 600 }}>Ask the assistant</Link> first.
+        </p>
+      </form>
+    </Panel>
+  );
+}
 
 function TicketDetailPanel({ ticketId, onClose, onUpdated }: { ticketId: string; onClose: () => void; onUpdated: () => void }) {
   const user = useAuthStore((s) => s.user);
@@ -502,6 +721,21 @@ function StaffHelp({ ticketId }: { ticketId: string }) {
 
 function AiHandover({ ticket }: { ticket: TicketDetail["ticket"] }) {
   const ctx = ticket.context ?? {};
+  if (ctx.source === "form") {
+    const byOther = ctx.raised_by_name && ctx.raised_by_name !== ticket.user_name;
+    return (
+      <>
+        <h3 style={sectionTitle}>How it was raised</h3>
+        <div style={box}>
+          <p style={{ margin: 0 }}>
+            {byOther ? <>{ctx.raised_by_name} raised it for {ticket.user_name}</> : <>{ticket.user_name} raised it</>} with the
+            form, without the AI assistant{ctx.topic ? <>. Topic: <strong>{ctx.topic}</strong></> : null}.
+          </p>
+          <p style={{ margin: "var(--space-2) 0 0", color: "var(--text-muted)" }}>What they wrote is the first line under "Updates and messages".</p>
+        </div>
+      </>
+    );
+  }
   const sources = (ctx.sources ?? []).map((s) => s.title || s.source_name).filter(Boolean);
   return (
     <>
@@ -828,6 +1062,7 @@ const EVENT_LABEL: Record<string, string> = {
   status_change: "status", priority_change: "priority", transferred: "moved the ticket", note: "note",
   consult_asked: "asked an admin", consult_answered: "answered", attachment_removed: "removed a file",
   deadline_extended: "extended the deadline", follower_added: "added a follower", follower_removed: "followers",
+  sla_reminder: "sent a reminder", sla_overdue: "sent an overdue reminder", sla_escalated: "escalated it",
 };
 const CONVERSATION_TYPES = new Set(["message", "question", "employee_reply"]);
 

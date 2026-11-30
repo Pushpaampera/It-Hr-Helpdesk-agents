@@ -57,8 +57,18 @@ LEAVE_REQUEST = re.compile(
     r".*\b(?:leave|day off|days off|time off|holiday|vacation)\b",
     re.IGNORECASE,
 )
+# Asking for access to a system, also with the level in between ("I need write access to Jira",
+# "can I get admin access to AWS?", "I'd like access to Zendesk"); a question about how access
+# works ("how do I get access…?") stays a question and is answered from the guides.
+ACCESS_REQUEST = re.compile(
+    r"^(?!\s*(?:how|what|why|which|where|who|is|are|does|do)\b)"
+    r".*\b(?:need|needs|want|would like|'d like|like|get|have|request|give me|grant me)\b"
+    r"(?:\s+(?:some|the|read|write|edit|editor|admin|full|view|viewer|read-only))*\s+access\b",
+    re.IGNORECASE,
+)
 ACTION_PHRASES = [
     LEAVE_REQUEST,
+    ACCESS_REQUEST,
     re.compile(r"\bneed(?:s)? access\b", re.IGNORECASE),
     re.compile(r"\bwant access\b", re.IGNORECASE),
     re.compile(r"\bgrant (?:me )?access\b", re.IGNORECASE),

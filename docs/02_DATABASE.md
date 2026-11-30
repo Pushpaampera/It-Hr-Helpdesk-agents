@@ -105,6 +105,14 @@ priority's hours). NULL = the standard deadline, `created_at` + `SLA_HOURS[prior
 (`agents/ticketing.py`). Readers use `COALESCE(due_at, standard)`: `routers/tickets.py::_sla`
 and `routers/reports.py::OVERDUE_SQL`.
 
+### `ticket_sla_alerts` (migration `0024`)
+id · ticket_id (fk tickets, cascade) · stage (`halfway` | `overdue` | `escalated` | `baseline`) ·
+due_at (the deadline the row is about) · created_at. Index `(ticket_id, due_at)`; at most one
+`halfway` and one `baseline` per ticket and deadline. One row per follow-up reminder sent by
+`app/sla_watch.py`, so nothing is sent twice. `baseline` = the ticket was already overdue when
+the feature arrived or the demo was reset: no reminders for that deadline. A new deadline
+(extension, priority change) has no rows, so the reminders start again. `reset-demo` empties it.
+
 ### `ticket_cc` (migration `0018`)
 ticket_id (fk tickets, cascade) · user_id (fk users, cascade) · added_by (fk users, set null) ·
 added_by_name · created_at. Primary key `(ticket_id, user_id)`; index `user_id`. People following
