@@ -11,7 +11,58 @@ Each entry: date · what was asked · what was done · decisions · open questio
 
 ---
 
-## 2026-11-30 (latest): "Raise a ticket" form after the CEO presentation
+## 2026-11-30 (latest): Docs brought up to date for the form and ticket follow-up
+- **Asked**: "update in docs what we have added or modified, and the features".
+- **Found**: the operator had already committed the work as `02306e6 Manually raising ticket`.
+  The changelog, decisions, backend, database, PROGRESS and HANDOFF docs were already in it.
+- **Done** (docs only, no code):
+  - `docs/00_PROJECT_OVERVIEW.md`: what each role can now do
+  - `docs/01_ARCHITECTURE.md`: new "Tickets outside the agent graph" section (three ways a
+    ticket is raised, one shared `insert_ticket`; the follow-up background task)
+  - `docs/04_FRONTEND.md`: the Tickets route row, `RaiseTicketPanel`, `FollowUpToast`
+  - `docs/05_RUNBOOK.md`: `SLA_WATCH_ENABLED`, `SLA_WATCH_INTERVAL_MINUTES`
+  - `docs/08_TESTING_AND_EVAL.md`: rows for `test_raise_ticket.py` (21) and `test_sla_watch.py`
+    (19); last full result 540 passed
+  - `docs/09_DEMO_SCRIPT.md`: a "No AI needed" step and two audience questions
+  - HANDOFF roles table and Main features; PROGRESS entries marked committed
+  - the form's test count corrected from 24 to 21 (changelog and this log)
+- **Open**: operator to commit these doc changes.
+
+## 2026-11-30: Questions answered: data security, guardrails, managers (no code)
+- **Data security** (honest answer): mock mode is on, so nothing goes to an AI provider now;
+  embeddings run locally; notification emails go out through Gmail SMTP. The GitHub repo is
+  public, but it holds no secrets, `.env`, backups or real emails. The backend listens on
+  `0.0.0.0:8000` (reachable on the local network), while the frontend and Postgres listen on
+  localhost only. The one-click demo sign-ins and the shared demo password are a risk on a
+  network.
+- **Guardrails**: the Privacy Agent (sensitive topics, bulk requests, prompt injection, other
+  people's names), answers grounded in guides, confirm-before-action, human approvals,
+  server-side role checks, and the audit log. Limits were stated honestly.
+- **Tickets vs My requests**: Tickets is where a problem gets worked on with IT or HR. My
+  requests tracks everything you asked for (tickets, access, leave) with steps.
+- **Several managers**: one Manager role, but each employee's "Reports to" (`users.manager_id`,
+  set by an admin in People → Edit) decides whose approvals they go to. Every manager sees the
+  same screens but only their own team, and can decide only requests addressed to them (admins
+  can decide any). Each person has one manager; there is no approval chain and the employee
+  can't pick the approver.
+- **Open (offered, not confirmed)**:
+  - make the backend listen on 127.0.0.1 only
+  - hide the demo sign-in buttons outside development
+  - the operator to make the GitHub repo private
+  - a "Send to" choice for picking the approver, only if wanted
+- **Then asked**: keep the main docs current, not just this log. **Done** (docs only):
+  - `docs/00_PROJECT_OVERVIEW.md`: what every role has (My profile, My requests tracker, desktop
+    pop-ups, back arrow) and how several managers work
+  - `docs/04_FRONTEND.md`: route table rows for Profile, My requests, Approvals (manager),
+    Control Room and Audit Log
+  - `docs/05_RUNBOOK.md`: the `make` commands, the manager account, 540 tests, migrations to 0024
+  - `docs/08_TESTING_AND_EVAL.md`: all 29 test files (7 were missing)
+  - `docs/09_DEMO_SCRIPT.md`: `make reset-demo`, the tracker and profile, the new Control Room
+    and Audit Log
+  - A parallel chat updated the same docs for "Raise a ticket" and ticket follow-up at the same
+    time. Both sets of edits were checked: they fit together with nothing repeated.
+
+## 2026-11-30: "Raise a ticket" form after the CEO presentation
 - **Asked**: the presentation was given. Feedback: without the AI assistant you can't raise a
   ticket to HR / IT. Is a direct way possible? Then: "yes build it".
 - **Also answered** (no code): how a ticket solved offline is marked resolved, and what the
@@ -20,10 +71,10 @@ Each entry: date · what was asked · what was done · decisions · open questio
   priority, files). Staff can raise one for an employee who phoned or walked up. It uses the same
   code as the AI, so routing, deadline, reminders, escalation and audit are identical. Employees
   can't choose urgent. Details: `docs/07_CHANGELOG.md`, `docs/06_DECISIONS.md`.
-- **Checked**: 24 new tests; full suite 540 passed (backup first: `backups/db-20261130-163222.dump`;
+- **Checked**: 21 new tests; full suite 540 passed (backup first: `backups/db-20261130-163222.dump`;
   the suite reset the demo data at the end, as always). tsc and Vite build clean. One live raise on
   the running server, then removed (with its 2 audit rows). Not checked in a browser.
-- **Open**: operator to try it and commit.
+- **Committed** by the operator in `02306e6`. Open: try it in the browser.
 
 ## 2026-11-30: Automatic follow-up for stuck tickets
 - **Asked**: does anything push a ticket nobody touches, like Request Hub? No: overdue was only
@@ -57,25 +108,7 @@ Each entry: date · what was asked · what was done · decisions · open questio
     made on 2026-11-27. If the AI is down, nobody can raise a ticket.
 - **Open**: whether to add a simple manual "Raise a ticket" form as a fallback (operator decides).
 
-## 2026-11-30 (later): New CEO presentation
-- **Asked**: a new, clean, impressive deck for the CEO (no live demo). Cover the unique features,
-  why it beats paying for Zoho / Jira, cost, scale, future use, and end by highlighting the
-  features. The operator rejected the "problem" slide and a closing "what's needed / the ask" slide,
-  and asked Claude to design it its own way.
-- **Done**: a 12-slide private Claude artifact in Ampera colours, with speaker notes on every slide:
-  https://claude.ai/artifact/61VJrbBr8EX41onrfYAtKP (not in the repo). The 28 Nov
-  feature deck is untouched.
-- **Numbers used** (all stated as estimates on the slides):
-  - about $0.003 per AI question, from Groq and Gemini list prices (Nov 2026), rounded up
-  - example: 300 employees at 20 questions a month = about $18 a month, against Zoho / Jira seat
-    prices for 10 staff
-  - seat prices: Zoho $14–$40 (annual), Jira $21.50–$55.28 (monthly), from third-party pricing
-    guides
-  - the app runs in mock mode, so the stored costs are demo data, not real spend
-- **Not measured**: how many people can use it at once. The scale slide says capacity depends
-  on the server and AI plan, and the speaker notes promise a load test before rollout.
-- **Open**: confirm vendor prices on the vendors' own sites; decide whether to run a load test;
-  share the deck from its Share menu (it's private).
+e menu (it's private).
 
 ## 2026-11-30: PM docs, demo guide, and a Jira access bug
 - **Docs for the PM** (Claude Docs):
@@ -90,15 +123,7 @@ Each entry: date · what was asked · what was done · decisions · open questio
 - **Explained, not changed**: "what is my payroll of nov month" is answered as a question
   ("payroll" isn't a payslip request; only Aug–Oct payslips exist in the demo).
 
-## 2026-11-29: Demo data reset
-- **Asked**: reset the demo data. Done with `make reset-demo`, after a backup
-  (`backups/db-20261129-133106.dump`).
-- **Result**:
-  - 7 people (Maya Manager leads Emma, Priya and Aiden), 26 chats, 11 tickets, 4 leave and
-    4 access requests (all addressed to Maya)
-  - the Audit Log has 13 demo entries
-  - all "ZZ" test people and the leftover test audit entries are gone (this closes the earlier
-    open item about them), and no chat is stuck "running"
+
 
 ## 2026-11-29: Audit Log redesigned
 - **Asked**: the operator didn't like the Audit Log's presentation and shared the recruitment

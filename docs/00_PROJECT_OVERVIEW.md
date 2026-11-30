@@ -7,22 +7,41 @@ agent orchestration, real SSE event stream — the cinematic frontend animation 
 genuine backend events, never fake timers.
 
 ## Users and roles
-(Updated 2026-11-23. The original `manager` role was replaced by `it_support` on 2026-11-19, and
+(Updated 2026-11-30. The original `manager` role was replaced by `it_support` on 2026-11-19, and
 the manager-only Team page was removed on 2026-11-20 — see `docs/07_CHANGELOG.md`.)
 - **employee** — asks the AI Assistant questions (answers, leave requests, password help,
-  payslips, access requests), follows their own tickets, Talk to HR for private matters. Sees
-  only their own data.
+  payslips, access requests), raises IT / HR tickets themselves with the "Raise a ticket" form
+  (no AI) or lets the assistant raise one, follows their own tickets, Talk to HR for private
+  matters. Sees only their own data.
 - **manager** (since 2026-11-28; a new, narrower role) — everything an employee does for
   themselves, plus Approvals for access requests from the people who report to them, and an
   Overview of who in their team is away (approved leave: type and dates only). No HR records,
   payslips, other people's tickets or reports.
 - **it_support** — works IT / General tickets the AI couldn't solve (including forgotten passwords:
   they reset those in each system's own tools, and issue a temporary HelpDesk password from a
-  "can't sign in" ticket), and uses the assistant and Talk to HR for their own needs.
-- **hr** — HR Dashboard (leave approvals, who's away), HR tickets, Private Cases (HR only, not
-  even admin), Company Policies.
-- **admin** — decides access requests from people with no manager, and can step in on any (Approvals), People, Company Policies, Control
-  Room, Reinforcement Lab, Evaluation, Costs, Audit Log; answers IT/HR questions on tickets.
+  "can't sign in" ticket), raises IT tickets for employees who phone or walk up, gets repeated
+  reminders for tickets nearing or past their deadline, and uses the assistant and Talk to HR for
+  their own needs.
+- **hr** — HR Dashboard (leave approvals, who's away), HR tickets (and raising them for
+  employees), Private Cases (HR only, not even admin), Company Policies.
+- **admin** — decides access requests from people with no manager, and can step in on any (Approvals), People (including who
+  reports to which manager: "Reports to"), Company Policies, Control
+  Room, Reinforcement Lab, Evaluation, Costs, Audit Log; answers IT/HR questions on tickets; is
+  told when an overdue ticket has been ignored after 3 reminders (escalation).
+
+**Every role also has:**
+- **My profile** (click your name in the sidebar): own details, read-only (role, department,
+  title, manager, previous sign-in; a manager's team size), change password, email and desktop
+  notification settings.
+- **My requests**: one tracker for everything you asked for (tickets, access requests, leave),
+  each with simple steps and a dated timeline.
+- **Desktop pop-ups** (opt-in): a short system notification when something new arrives while
+  the HelpDesk tab is in the background. Title only, never the details.
+- **Back arrow**: returns to the page you came from, and an open chat is kept.
+
+**Several managers:** there is one Manager role. Each employee's "Reports to" (`users.manager_id`)
+says whose approvals their access requests go to. Every manager sees the same screens, but only
+their own team, and can decide only requests addressed to them.
 
 The sidebar per role is `frontend/src/layouts/navItems.ts`.
 

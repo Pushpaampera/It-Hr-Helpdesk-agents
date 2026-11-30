@@ -1,5 +1,24 @@
 # 05 — Runbook
 
+## Short way: `make` (from the top folder)
+`make` alone lists every command. Each one just runs the normal commands below, which still work
+on their own. Commands that wipe data ask first; add `YES=1` to skip the question.
+| Command | What it does |
+|---------|--------------|
+| `make setup` | Install backend (Poetry) and frontend (npm) |
+| `make migrate` | Back up the database to `backups/db-<date>.dump`, then apply new migrations |
+| `make dev` | Start backend + frontend together; Ctrl+C stops both. Stops early if a port is busy |
+| `make backend` / `make frontend` | Start only one of them |
+| `make db-backup` | Back up the database only |
+| `make reset-demo` | Put the demo data back (asks first) |
+| `make check` | Types + production build + backend loads (changes no data) |
+| `make test` | Every backend test; ends by resetting the demo data (asks first) |
+| `make eval` | The 70-question accuracy check |
+| `make backup` | Back up the whole project (`scripts/backup.sh`) |
+
+Ports default to 8000 (backend) and 5173 (frontend); change them with e.g.
+`make dev API_PORT=8010 WEB_PORT=5180`.
+
 ## Setup (first time, no sudo required)
 ```bash
 # Backend
@@ -11,7 +30,7 @@ poetry install
 # DATABASE_URL must point at a Postgres database you control. This machine runs Postgres 17
 # locally on port 5433 (not the default 5432) — confirm with `pg_lsclusters`.
 
-poetry run migrate     # creates the pgvector extension + all 38 tables (migrations 0001-0019)
+poetry run migrate     # creates the pgvector extension + all tables (migrations 0001-0024)
 poetry run seed          # generates + embeds all seed data (idempotent, ~10-15s after models
                           # are already downloaded once)
 poetry run dev          # backend on http://localhost:8000
@@ -46,12 +65,12 @@ poetry run refresh-kb                     # after editing help articles in
 
 ## Verifying everything is working
 ```bash
-cd backend && poetry run pytest -q        # 255 tests (191 passed 2026-11-20; the 64 report tests passed 2026-11-23); resets the demo data when done
+cd backend && poetry run pytest -q        # 540 tests (540 passed 2026-11-30); resets the demo data when done
 # Read-only check of just the reports, without the demo-data reset:
 cd backend && poetry run pytest tests/test_reports.py -q --noconftest
 cd frontend && npx tsc -b --noEmit && npm run build
 ```
-Then log in at `http://localhost:5173` as each of the four demo accounts below and confirm each
+Then log in at `http://localhost:5173` as each of the five demo roles below and confirm each
 role's nav items load. `docs/08_TESTING_AND_EVAL.md` has the current golden-set pass rate and
 known failing cases; `docs/09_DEMO_SCRIPT.md` has the full live walkthrough.
 
@@ -60,12 +79,13 @@ Every role lands on Overview after signing in.
 | Role | Email |
 |------|-------|
 | employee | `emma.employee@acme.test` (also `priya.sharma@` and `aiden.ramirez@acme.test`) |
+| manager | `maya.manager@acme.test` (manages Emma, Priya and Aiden) |
 | it_support | `ivan.it@acme.test` |
 | hr | `hannah.hr@acme.test` |
 | admin | `alex.admin@acme.test` |
 
 ## Resetting demo data
-**Before every demo:** `cd backend && poetry run reset-demo` (about a second). It puts back the
+**Before every demo:** `make reset-demo YES=1` (or `cd backend && poetry run reset-demo`; about a second). It puts back the
 small hand-written demo set — 7 people (Emma Employee is the main one; Priya Sharma and Aiden
 Ramirez; Maya Manager, who manages those three; Ivan IT, Hannah HR, Alex Admin), ~27 past conversations, 11 tickets, 4 leave requests, 4
 access requests and 1 private HR case — and removes anything created while clicking around. The
@@ -88,7 +108,9 @@ database, never anything containing real data.
 ## `.env` variables (names only — see `.env.example`; never put real values in this file)
 `GROQ_API_KEY`, `GEMINI_API_KEY`, `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRE_MINUTES`,
 `FRONTEND_ORIGIN`, `LLM_MOCK_MODE`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `APP_ENV`,
-`LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_MINUTES`.
+`LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_WINDOW_MINUTES`,
+`SLA_WATCH_ENABLED` (ticket follow-up reminders, default on), `SLA_WATCH_INTERVAL_MINUTES`
+(how often it checks, default 5).
 
 ## Running on the company server (production)
 - Set `APP_ENV=production` and a `JWT_SECRET` of at least 32 random characters in `.env`
@@ -122,6 +144,7 @@ database, never anything containing real data.
   app deliberately stops instead of silently using a different database.
 - **Port 5173/8000 already in use**: a previous `npm run dev`/`poetry run dev` is still running;
   `pkill -f vite` / `pkill -f uvicorn` or let Vite auto-pick the next free port (5174, ...).
+  `make dev` checks both ports first and says which one is busy.
 - **`poetry run seed` is slow or needs internet the first time**: `sentence-transformers`
   (`all-MiniLM-L6-v2`) and the cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) download
   their weights from Hugging Face on first use and cache them locally afterward (under

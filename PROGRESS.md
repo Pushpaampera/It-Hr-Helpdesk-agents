@@ -6,19 +6,25 @@ How the docs fit together:
 - `HANDOFF.md`: snapshot of what the project is today (roles, pages, agents, commands).
 - `docs/07_CHANGELOG.md`: every change, what and why, newest first.
 
-## 2026-11-30 (later): "Raise a ticket" form (no AI), NOT yet committed
+## 2026-11-30 (latest): docs brought up to date, NOT yet committed
+- Docs only: `docs/00_PROJECT_OVERVIEW.md`, `docs/01_ARCHITECTURE.md`, `docs/04_FRONTEND.md`,
+  `docs/05_RUNBOOK.md`, `docs/07_CHANGELOG.md`, `docs/08_TESTING_AND_EVAL.md`,
+  `docs/09_DEMO_SCRIPT.md`, `HANDOFF.md`, `PROGRESS.md`, `CONVERSATIONS.md` now describe the
+  "Raise a ticket" form and ticket follow-up.
+
+## 2026-11-30 (later): "Raise a ticket" form (no AI), committed in `02306e6`
 - Anyone can raise an IT / HR ticket with a form on the Tickets page; staff can raise one for an
   employee. Same routing, deadline, follow-up and audit as AI tickets. No migration.
-- **Not yet committed**: new `backend/tests/test_raise_ticket.py`; edited
+- **Files**: new `backend/tests/test_raise_ticket.py`; edited
   `backend/app/agents/ticketing.py`, `backend/app/routers/tickets.py`, `backend/app/audit_text.py`,
   `frontend/src/pages/dashboard/Tickets.tsx`, `frontend/src/components/chat/RoleSidePanel.tsx`,
   `frontend/src/api/types.ts` and the docs.
 - **Open**: try it in the browser (not checked in one).
 
-## 2026-11-30: automatic follow-up for stuck tickets, NOT yet committed
+## 2026-11-30: automatic follow-up for stuck tickets, committed in `02306e6`
 - Halfway reminder, repeated overdue reminders (bell, desktop and in-page pop-up) until staff act,
   admins told after 3 ignored reminders. Migration 0024 applied (backup first).
-- **Not yet committed**: new `backend/migrations/0024_ticket_sla_alerts.sql`, `backend/app/sla_watch.py`,
+- **Files**: new `backend/migrations/0024_ticket_sla_alerts.sql`, `backend/app/sla_watch.py`,
   `backend/tests/test_sla_watch.py`, `frontend/src/notifications/FollowUpToast.tsx`; edited
   `backend/app/main.py`, `backend/app/config.py`, `.env.example`, `backend/app/audit_text.py`,
   `backend/app/seed/generators/demo_data.py`, `backend/tests/conftest.py`,

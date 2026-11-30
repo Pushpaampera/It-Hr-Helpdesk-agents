@@ -48,6 +48,19 @@ guard -> supervisor -> (it_support | hr_policy | other_reply)
 
 Full state is persisted step by step to `agent_events` (ordered by `seq` within a `run_id`).
 
+## Tickets outside the agent graph (2026-11-30)
+- **Three ways a ticket is raised**, one shared path (`insert_ticket` in `agents/ticketing.py`:
+  number, least-busy team member, deadline, history line, audit entry):
+  1. the Ticket Agent, from a chat (`create_ticket`)
+  2. the sign-in page, "Forgot password?" → "I can't open my email" (`create_ticket`)
+  3. the **"Raise a ticket" form**, `POST /api/tickets`: no agent and no LLM call at all; staff
+     can also raise one for an employee
+- **Ticket follow-up** (`app/sla_watch.py`): a background task started by the FastAPI lifespan in
+  `main.py` (no separate service or cron). Every `SLA_WATCH_INTERVAL_MINUTES` (5) it checks
+  unfinished tickets and sends halfway reminders, repeated overdue reminders and escalations to
+  admins. A PostgreSQL advisory lock stops two app copies sending twice; sent alerts are
+  recorded in `ticket_sla_alerts` (migration 0024), so a restart loses nothing.
+
 ## SSE event schema
 `POST /api/chat/stream` returns Server-Sent Events. Event envelope:
 ```json

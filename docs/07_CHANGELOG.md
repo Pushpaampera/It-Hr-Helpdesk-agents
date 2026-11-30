@@ -17,7 +17,7 @@
     quotes everywhere), description up to 4000, 10 form tickets per person per hour.
   - Auto-assignment now skips the person who raised the ticket (IT support raising their own IT
     ticket goes to a colleague), for AI tickets too.
-- **Files**: new `backend/tests/test_raise_ticket.py` (24 tests); edited
+- **Files**: new `backend/tests/test_raise_ticket.py` (21 tests); edited
   `backend/app/agents/ticketing.py` (`FORM_TOPICS`, `insert_ticket`, `pick_assignee`),
   `backend/app/routers/tickets.py` (`POST /api/tickets`, `GET /api/tickets/requesters`),
   `backend/app/audit_text.py` (Audit Log "where": "Tickets page, Raise a ticket form"),

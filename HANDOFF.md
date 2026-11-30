@@ -32,7 +32,7 @@ requests from the people who report to them (`users.manager_id`, set on the Peop
 
 | Role | Sidebar pages | What they do |
 |------|---------------|--------------|
-| employee | Overview, Ask the Assistant, Tickets, My requests, Talk to HR | Ask questions, request leave / access / payslips / password help, follow their tickets, raise private HR cases |
+| employee | Overview, Ask the Assistant, Tickets, My requests, Talk to HR | Ask questions, request leave / access / payslips / password help, raise tickets themselves ("Raise a ticket", no AI) or through the assistant, follow their tickets, raise private HR cases |
 | manager | Overview, Ask the Assistant, Tickets, My requests, Talk to HR, Approvals | Everything an employee does for themselves, plus: approve / reject access requests from their own team (Approvals), and see on the Overview who in the team is away (approved leave: type and dates only, never reasons, balances, payslips, HR records, tickets or reports) |
 | it_support | Overview, Ask the Assistant, Tickets, My requests, Company Policies, Talk to HR | Work IT / General tickets the AI couldn't solve (take, reply, ask an admin, resolve); reset company account passwords; add / update / remove IT policies; also use the assistant for their own needs |
 | hr | Overview, Ask the Assistant, Tickets, My requests, HR Dashboard, Private Cases, Company Policies, Reports | Approve/decline leave, work HR tickets, handle confidential cases (HR only, not even admin), add / update / remove HR policies, HR-only reports + CSV/Excel |
@@ -148,6 +148,9 @@ checks (not AI guesses) and go straight to the Task Action Agent. Nothing is sen
   - No personal emails, and no Password Resets page (both removed).
 - **Payslips**: "show my payslip for October" shows gross, deductions and net pay (own only).
 - **Tickets**: role-scoped lists, take / reply / ask an admin / resolve, internal notes.
+  **Raise a ticket** (2026-11-30): a form to raise an IT / HR ticket without the AI; staff can
+  raise one for an employee (their own team's area; admins any). **Follow-up** (2026-11-30):
+  halfway and repeated overdue reminders with pop-ups, escalation to admins after 3 ignored ones.
   **Files**: up to 5 per message (10 MB each; pictures, PDF, Word .docx, Excel .xlsx,
   .txt/.log/.csv; contents checked, so a renamed program is refused). A file on an internal note
   is staff-only. Pictures preview; Download for all; the person who added a file or an admin can

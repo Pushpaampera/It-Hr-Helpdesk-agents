@@ -1,37 +1,46 @@
 # 08 — Testing and Evaluation
 
-Test inventory updated 2026-11-27. The golden-set history below is from Phase 4-12 and hasn't
+Test inventory updated 2026-11-30. The golden-set history below is from Phase 4-12 and hasn't
 been re-run since.
 
-## Current test suite (375 tests, `pytest --collect-only`, 2026-11-27)
+## Current test suite (540 tests in 29 files, `pytest --collect-only`, 2026-11-30)
 | File | Tests | What it covers |
 |------|-------|----------------|
 | `test_agents_graph.py` | 19 | Full chat graph: IT/HR answers with sources, actions, approvals pause/resume, guard blocking, tickets |
 | `test_approval_resubmit.py` | 11 | Resubmitting a rejected access request: my own list, new linked request to the same admin, level change, once per rejection, only rejected / own, detail and level checked, 3 attempts, "Waiting for me" with the earlier reason, deciding a resent one notifies |
+| `test_audit_log.py` | 13 | Audit Log: sign-ins recorded with the address (but left off the page, counts and export), ticket actions without what people wrote, names kept after a person is removed, every entry reads as a sentence, overview counts, filters (who / event / custom dates), CSV export, admin only |
 | `test_auth_api.py` | 12 | Login for every demo role, bad password / missing token, role enforcement, run ownership |
 | `test_clarify.py` | 25 | Vague questions get a clarifying question with one-click options |
 | `test_health.py` | 1 | `/api/health` |
 | `test_hr_cases.py` | 8 | Talk to HR / Private Cases, HR-only access |
 | `test_leave_request.py` | 35 | Step-by-step leave requests: dates, reasons, overlaps, confirm/cancel |
 | `test_login_security.py` | 12 | Sign-in throttling per account / per computer, same answer for unknown emails, security headers, production mode |
+| `test_manager_role.py` | 19 | Manager role: requests go to the requester's manager (else an admin), inactive / former managers never approve, a manager sees and decides only their own team's requests, Overview shows only their team and never leave reasons, no HR / reports / admin data, People page sets "Reports to", demoting or deactivating a manager moves their waiting requests |
 | `test_paging.py` | 15 | Page-by-page Tickets and Audit Log: pages together = the full list for every role and filter, newest first, no repeats; past-the-end and page 0; admin only for the audit log |
 | `test_paused_chats.py` | 5 | Paused chats in PostgreSQL: an access request started in one process is finished by another after approval (a real restart); finished and abandoned chats leave nothing saved; a decision with nothing saved closes the run quietly |
 | `test_password_help.py` | 51 | Password help: the chat raises an IT ticket (asks which password, no duplicates, HelpDesk → sign-in page); Forgot password? codes (work email only, once, replaced, 5 wrong tries, expiry, limits, never says whether an account exists); "can't open my email" → IT ticket → temporary HelpDesk password. Throwaway people only |
 | `test_payslip.py` | 18 | Own payslip in chat, other people's blocked |
 | `test_policies.py` | 17 | Company Policies: HR / IT support manage only their own, upload checks, versions, remove = hide, notifications |
+| `test_profile.py` | 6 | My profile: only my own details, previous sign-in, a manager's team size, a former manager no longer approves, sign-in needed, changing my password from the page |
 | `test_reports.py` | 64 | Reports: HR/admin-only access, HR forced to HR data, period/team validation, figures add up (summary = sum of months = breakdown), CSV/Excel downloads, formula-injection protection. Read-only |
+| `test_raise_ticket.py` | 21 | "Raise a ticket" form (no AI): IT / HR routing and assignment, first history line + files, a refused file saves nothing, field checks, urgent for staff only, quotes in the subject, staff raising for an employee (told, in their list, audit), limited to their team's area, person search staff only, never auto-assigned to the person who raised it |
+| `test_recent_chats.py` | 15 | Recent chats: named after the first question, both sides saved, only the 10 newest kept (never one still waiting), removing a chat keeps its run records and tickets, nobody writes into someone else's chat |
 | `test_retrieval.py` | 4 | Search ranking (exact error codes first, department filter) |
+| `test_sla_watch.py` | 19 | Ticket follow-up: halfway reminder once, overdue reminders repeat by priority, a staff action restarts the wait, escalation after 3 ignored reminders (once per run), extensions start over, waiting-on-employee and finished tickets stay quiet, team / admins when nobody is assigned, no double sends |
+| `test_staff_assistant.py` | 15 | Staff Assistant: staff only, on their own team's tickets; answers only from company data; every AI step must quote its source word for word; no secrets reach it; audited without the question |
 | `test_ticket_attachments.py` | 23 | Ticket files: who can add / see / download / remove, staff-only files on internal notes, size / count / type limits, fake or unsafe files refused, nothing saved on refusal |
 | `test_ticket_cc.py` | 13 | Ticket followers: who can add / remove, read only (no messages, changes, files), no staff notes, never HR tickets (even with a row), followed tickets only under Following, bell-only notifications on team updates, name search |
 | `test_ticket_deadlines.py` | 15 | Ticket deadlines: standard deadline unchanged, team extends with a reason (employee told), extensions add up, extended ticket no longer overdue (page, list, Reports), past result / bad hours / no reason refused, only the team, priority change restarts from now |
 | `test_ticket_visibility.py` | 12 | Who can see and change which tickets |
+| `test_track.py` | 4 | My requests tracker: tickets, access and leave in one list with steps and a timeline, who decided and why, finished counts, only my own requests (internal ticket notes never shown) |
+| `test_understanding.py` | 60 | Messy messages: typos and short forms, "Did you mean ...?", only non-company questions declined, small talk, crisis wording, asking for access ("I need write access to Jira") becomes an access request while questions about access stay questions |
 | `test_users.py` | 8 | People page: admin only, first password, unique emails, no self-lockout, deactivate returns work to the queue |
 
-**Last full result: 191 passed** (2026-11-20, `docs/07_CHANGELOG.md`). `test_reports.py` was added
-later and run on its own: **64 passed** (2026-11-23, with `--noconftest`, so no demo-data reset;
-it only reads). The full suite (now 375) has not been run together since; newer files were run
-with `--noconftest` (results in `docs/07_CHANGELOG.md`). Tests run against the real
-dev database in mock mode with email off, then run `reset-demo` (`tests/conftest.py`).
+**Last full result: 540 passed** (2026-11-30, the whole suite together, after the "Raise a
+ticket" form). Earlier: 191 passed (2026-11-20, `docs/07_CHANGELOG.md`). Tests run against the
+real dev database in mock mode with email off and the ticket follow-up loop off, then run
+`reset-demo` (`tests/conftest.py`). `make test` asks first because of that reset; a direct
+`poetry run pytest` doesn't.
 
 The sections below are the Phase 12 write-up, kept as history.
 
